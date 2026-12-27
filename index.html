@@ -1,5 +1,35 @@
-<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#122d35"><title>مسیر قبولی | آزمون تأمین اجتماعی</title><link rel="stylesheet" href="style.css"></head><body>
-<div class="layout"><aside class="sidebar"><div class="brand"><div class="brandmark">م</div><div><strong>مسیر قبولی</strong><small>آزمون تأمین اجتماعی ۱۴۰۵</small></div></div><div class="nav-label">فضای مطالعه</div><nav id="nav"></nav><div class="sidebar-bottom"><span>کارشناس فناوری اطلاعات سلامت</span><strong>سرپایی · اصفهان</strong><div class="sidebar-line"></div><button class="ghost" data-nav="sources">منابع و تنظیمات</button></div></aside>
-<div class="main"><header><div class="mobilebrand">مسیر قبولی</div><div class="breadcrumb">فضای مطالعه <span> / </span><b id="crumb">داشبورد</b></div><button id="focusBtn" class="outline small">◷ تمرکز ۲۵ دقیقه‌ای</button></header><main id="app"></main><footer>برنامه شخصی مطالعه · سؤال‌های تألیفی، نه نمونه سؤالات رسمی</footer></div></div>
-<div class="mobile-nav" id="mobileNav"></div><dialog id="focusDialog"><div class="dialog-inner"><button class="close" id="closeFocus" aria-label="بستن">×</button><small>جلسه تمرکز</small><h2>فقط همین یک کار</h2><p>تمام اعلان‌ها را کنار بگذار و روی یک مبحث تمرکز کن.</p><div id="clock" class="clock">۲۵:۰۰</div><div class="actions"><button id="timerToggle" class="primary">شروع</button><button id="timerReset" class="outline">بازنشانی</button></div></div></dialog>
-<script src="data.js"></script><script src="app.js?v=e79523e"></script></body></html>
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f5ee">
+  <meta name="description" content="مسیر مطالعهٔ ۱۷روزهٔ آزمون کارشناس فناوری اطلاعات سلامت سرپایی، همراه با درس، تمرین، نقشهٔ مفهومی و مرور.">
+  <title>مسیر قبولی | فناوری اطلاعات سلامت سرپایی</title>
+  <link rel="stylesheet" href="style.css?v=studio1">
+  <script type="module" src="app.js?v=studio1"></script>
+</head>
+<body>
+  <a class="skip" href="#main-content">رفتن به محتوای اصلی</a>
+  <header class="topbar">
+    <div class="top-inner">
+      <a class="brand" href="#home">
+        <span class="brand-symbol" aria-hidden="true">م</span>
+        <span><strong>مسیر قبولی</strong><small>آزمون تأمین اجتماعی ۱۴۰۵</small></span>
+      </a>
+      <nav id="nav" aria-label="فضای مطالعه"></nav>
+      <div class="top-controls">
+        <button id="timer-button" class="button subtle compact" data-action="timer">زمان‌سنج</button>
+        <button class="button subtle compact settings-button" data-action="settings" aria-label="تنظیمات"><span aria-hidden="true">⚙</span></button>
+      </div>
+    </div>
+  </header>
+  <main id="main-content" tabindex="-1">
+    <noscript>برای باز شدن درس‌ها و ذخیرهٔ پیشرفت، جاوااسکریپت مرورگر را فعال کن.</noscript>
+  </main>
+  <footer class="footer"><span>کارشناس فناوری اطلاعات سلامت سرپایی</span><a href="#coverage">پوشش درس‌ها و منابع</a></footer>
+  <div id="status" class="toast" role="status" aria-live="polite"></div>
+  <dialog id="timer-dialog" aria-labelledby="timer-title"></dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title"></dialog>
+</body>
+</html>

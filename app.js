@@ -1,311 +1,627 @@
-function makeItems(rows, prefix) {
-  return rows.trim().split('\n').map((line, index) => {
-    const [subject, q, answer, b, c, d, why] = line.split('|');
-    return {id: prefix + index, subject, q, answer, options:[answer,b,c,d], why, source:'general'};
+import {subjects,topics} from './study/curriculum.js?v=studio1';
+import {sources,scopeNotes,plan,maps,release} from './study/guide.js?v=studio1';
+import {subjectIndex,topicIndex,bank,questionIndex,minutesTotal,storageKey,emptyState,isDate,migrate,loadState,dateInTehran,offsetDays,planDay,drillChoices,logRecall,reviewQueue,makeExam,score} from './study/model.js?v=studio1';
+
+import {branches,comparisons,visualCases} from './study/visuals.js?v=studio1';
+
+const main = document.querySelector('main');
+const nav = document.querySelector('#nav');
+const status = document.querySelector('#status');
+const settings = document.querySelector('#settings-dialog');
+const timerDialog = document.querySelector('#timer-dialog');
+const digits = new Intl.NumberFormat('fa-IR',{maximumFractionDigits:1,useGrouping:false});
+const dateLong = new Intl.DateTimeFormat('fa-IR-u-ca-persian',{day:'numeric',month:'long',timeZone:'Asia/Tehran'});
+const n = number => digits.format(number);
+const esc = value => String(value ?? '').replace(/[&<>"']/g,char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+const catalog = [['home','امروز'],['plan','برنامه'],['map','نقشه و درس‌ها'],['review','مرور'],['exam','آزمون']];
+const pageNames = Object.fromEntries([...catalog,['lesson','درس'],['coverage','پوشش و منابع'],['result','نتیجه آزمون']]);
+let state;
+let messageHandle;
+try {
+  state = loadState(localStorage);
+} catch {
+  state = emptyState();
+  say('ذخیرهٔ مرورگر در دسترس نیست. از تنظیمات می‌توانی پشتیبان بگیری.');
+}
+let lessonAttempt = null;
+let visualIndex = 0;
+let reviewShown = false;
+let reviewSeen = new Set();
+let search = '';
+let timerLeft = 25 * 60;
+let timerLength = timerLeft;
+let timerDeadline = 0;
+
+function say(text) {
+  status.textContent = text;
+  clearTimeout(messageHandle);
+  messageHandle = setTimeout(()=> {status.textContent = '';},4500);
+}
+
+function save() {
+  try {
+    localStorage.setItem(storageKey,JSON.stringify(state));
+  } catch {
+    say('پیشرفت ذخیره نشد. از تنظیمات پشتیبان بگیر.');
+  }
+}
+
+function persist(note) {
+  const element = note || document.querySelector('[data-note]');
+  if (!element || !topicIndex.has(element.dataset.note)) return;
+  state.notes[element.dataset.note] = element.value.slice(0,1200);
+  save();
+}
+
+function route() {
+  const [page,id,stage] = location.hash.slice(1).split('/');
+  return pageNames[page] ? {page,id,stage} : {page:'home'};
+}
+
+function go(hash) {
+  if (location.hash === '#'+hash) render(true);
+  else location.hash = hash;
+}
+
+const btn = (label, action, value='', cls='subtle') =>
+  '<button class="button '+cls+'" data-action="'+action+'" data-value="'+esc(value)+'">'+label+'</button>';
+const link = (label, target, cls='subtle') => '<a class="button '+cls+'" href="#'+target+'">'+label+'</a>';
+const pageHead = (title,description='') => '<header class="pagehead"><h1>'+title+'</h1>'+(description?'<p>'+description+'</p>':'')+'</header>';
+const showBar = (value,max,label) => '<progress aria-label="'+label+'" value="'+value+'" max="'+max+'"></progress>';
+const lessonLink = (topic,stage='') => 'lesson/'+topic.id+(stage?'/'+stage:'');
+const planIds = day => plan[day][3].split(' ');
+const practiceStage = topic => Number.isInteger(state.progress[topic.id]) && state.progress[topic.id]<topic.questions.length ? 'practice' : '';
+const count = (items,predicate) => items.filter(predicate).length;
+const studyDone = id => state.studied[id] === true;
+const nextDayTopic = day => planIds(day).map(id=>topicIndex.get(id)).find(t=>t && !studyDone(t.id));
+function dateFor(day) {
+  return dateLong.format(new Date(Date.parse(state.start+'T08:00:00Z') + day*864e5));
+}
+
+function home() {
+  const day = planDay(state);
+  const recent = topicIndex.get(state.recent);
+  const topic = recent && !studyDone(recent.id) ? recent : nextDayTopic(day);
+  const due = reviewQueue(state,'due').length;
+  const done = count(topics,t=>studyDone(t.id));
+  const until = offsetDays(state.target,dateInTehran());
+  const examDay = planIds(day).includes('#exam');
+  const next = topic ? link(practiceStage(topic) ? 'ادامهٔ تمرین' : 'شروع مطالعهٔ مبحث',lessonLink(topic,practiceStage(topic)),'primary')
+    : examDay && !state.lastExam ? link('شروع آزمون جامع','exam','primary')
+    : due ? link('شروع مرور','review','primary') : link('باز کردن برنامهٔ امروز','plan/'+day,'primary');
+  return `<section class="hero">
+    <div><p class="eyebrow">روز ${n(day+1)} از ۱۷ · ${dateFor(day)}${until>0?' · '+n(until)+' روز تا تاریخ هدف':''}</p>
+      <h1>${topic?esc(topic.title):examDay&&!state.lastExam?'وقت آزمون جامع':'برنامهٔ امروز'}</h1>
+      <p>${topic?esc(topic.goal)+' · حدود '+n(topic.minutes)+' دقیقه':esc(plan[day][1])}</p>
+      <div class="actions">${next}${link('برنامهٔ امروز','plan/'+day,'quiet')}</div>
+    </div>
+    <div class="hero-meter">
+      <strong>${n(done)}<small> / ${n(topics.length)}</small></strong>
+      <span>مبحث تکمیل شده</span>${showBar(done,topics.length,'پیشرفت مباحث')}
+    </div>
+  </section>
+  <div class="home-grid">
+    <section class="panel"><div class="section-head"><h2>جلسه‌های امروز</h2><span>${n(plan[day][0])} دقیقهٔ برنامه</span></div>
+      ${dayTopics(day)}
+    </section>
+    <div class="home-side">
+      <section class="panel"><h2>مرورهای آماده</h2>
+      <p>${due?n(due)+' کارت آمادهٔ بازیابی از حافظه است.':'هنوز کارتی به موعد مرور نرسیده است.'}</p>
+      ${link('صف مرور','review','subtle')}</section>
+      <section class="panel map-teaser"><h2>یک تصویر از کل مسیر</h2><p>از پذیرش تا پرونده و نتیجه. پیوند هر مرحله به درس خودش باز می‌شود.</p>${link('باز کردن نقشهٔ مفهومی','map','subtle')}</section>
+    </div>
+  </div>`;
+}
+
+function dayTopics(day) {
+  return '<ul class="topic-list">'+planIds(day).map(id=>{
+    const t = topicIndex.get(id);
+    if (!t) return '<li><a href="#'+id.slice(1)+'"><span>'+ (id === '#exam'?'آزمون جامع':'مرور و تحلیل پاسخ‌ها') +'</span><span class="arrow" aria-hidden="true">←</span></a></li>';
+    return '<li><a href="#'+lessonLink(t,practiceStage(t))+'"><span class="state-dot '+(studyDone(id)?'completed':'')+'" aria-hidden="true">'+(studyDone(id)?'✓':'')+'</span><span>'+esc(t.title)+'</span><small>'+(studyDone(id)?'انجام شد':n(t.minutes)+' دقیقه')+'</small><span class="arrow" aria-hidden="true">←</span></a></li>';
+  }).join('')+'</ul>';
+}
+
+function planView(id) {
+  const requested = Number(id);
+  const active = Number.isInteger(requested) && requested >= 0 && requested < plan.length ? requested : planDay(state);
+  const [budget,title,mission] = plan[active];
+  const direct = planIds(active).map(id=>topicIndex.get(id)).filter(Boolean);
+  const readMinutes = direct.reduce((sum,t)=>sum+t.minutes,0);
+  const readDone = count(direct,t=>studyDone(t.id));
+  const dayCount = plan.filter((_,i)=>state.checks[i]).length;
+  return pageHead('برنامهٔ ۱۷ روزه',n(minutesTotal/60)+' ساعت شامل درس، تمرین، مطالعهٔ مرجع و مرور')+
+    `<div class="day-picker" aria-label="انتخاب روز">${plan.map((_,i)=>'<a aria-label="روز '+n(i+1)+(state.checks[i]?' تکمیل شده':'')+'"'+(active===i?' aria-current="true"':'')+' class="day '+(active===i?'chosen':'')+'" href="#plan/'+i+'">'+n(i+1)+(state.checks[i]?' ✓':'')+'</a>').join('')}</div>
+    <section class="panel agenda">
+      <div class="section-head"><div><p class="eyebrow">${dateFor(active)} · روز ${n(active+1)}</p><h2>${esc(title)}</h2></div><span class="pill">${n(readDone)} از ${n(direct.length)} مبحث</span></div>
+      ${dayTopics(active)}
+      <div class="exercise"><h3>تمرین، مرجع و مرور · ${n(budget-readMinutes)} دقیقه</h3><p>${esc(mission)}</p>
+      <ol class="brief"><li>قبل از باز کردن متن، آنچه یادت هست روی کاغذ بنویس.</li><li>مثال را بازسازی کن و یک نمونهٔ تازه حل کن.</li><li>چند دقیقه برای مرور اشتباه‌ها و یک وقفه بعد از هر بازهٔ تمرکز بگذار.</li></ol></div>
+      <label class="checkbox"><input type="checkbox" data-day="${active}" ${state.checks[active]?'checked':''}> برنامهٔ این روز را انجام دادم</label>
+      <p class="muted">${n(dayCount)} از ۱۷ روز تکمیل شده</p>
+    </section>`;
+}
+
+const related = (topic, max=3) => {
+  const seen = new Set([topic.id]);
+  const neighbors = [];
+  for (const map of maps) {
+    const index = map.nodes.findIndex(([id])=>id===topic.id);
+    if (index===-1) continue;
+    for (const node of [map.nodes[index-1],map.nodes[index+1]]) {
+      if (!node || seen.has(node[0])) continue;
+      seen.add(node[0]);
+      neighbors.push(topicIndex.get(node[0]));
+    }
+  }
+  return neighbors.slice(0,max);
+};
+
+function sourceCitation(t) {
+  const [title,type,url] = sources[t.source];
+  return `<div class="citation"><strong>${url?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(title)+'</a>':esc(title)}</strong>
+    <span>${esc(t.locator)}</span><small>${esc(type)}</small>
+    ${t.id==='law-disputes'?'<a href="https://lawlex.ir/laws/bime-kikari" target="_blank" rel="noopener noreferrer">متن مستقل قانون بیمهٔ بیکاری</a>':''}
+    ${t.id==='hit-exchange'?'<a href="https://www.dicomstandard.org/about" target="_blank" rel="noopener noreferrer">مرجع DICOM</a>':''}
+    ${t.id==='hit-security'?'<a href="https://www.nist.gov/cyberframework" target="_blank" rel="noopener noreferrer">NIST CSF</a>':''}</div>`;
+}
+
+function lesson(t, stage) {
+  if (!t) return pageHead('این مبحث در مسیر نیست')+link('همهٔ درس‌ها','map');
+  const subject = subjectIndex.get(t.subject);
+  const sibling = topics.filter(row=>row.subject===subject.id);
+  const index = sibling.indexOf(t);
+  const nextTopic = sibling[index+1] || nextDayTopic(planDay(state));
+  const next = nextTopic && nextTopic !== t ? link('مبحث بعد: '+esc(nextTopic.title),lessonLink(nextTopic),'subtle') : link('بازگشت به برنامه','home');
+  const isDrill = stage === 'practice';
+  const position = state.progress[t.id] || 0;
+  commonLessonTitle(t);
+  return `<div class="lesson-frame">
+    <div class="lesson-top"><a href="#map/subject/${subject.id}">${esc(subject.name)}</a><span>${n(index+1)} از ${n(sibling.length)}</span>
+      ${btn(state.focus?'نمای کامل':'حالت تمرکز','focus','','quiet compact')}</div>
+    <div class="lesson-header">${pageHead(esc(t.title),esc(t.goal))}
+    <div class="tagline"><span>${n(t.minutes)} دقیقه</span><span>سهم درس ${n(subject.weight)}٪</span>${studyDone(t.id)?'<span class="positive">تکمیل شده</span>':''}</div></div>
+    <div class="lesson-tabs" aria-label="مراحل مبحث">
+      <a ${!isDrill?'aria-current="step"':''} href="#${lessonLink(t)}">فهم مبحث</a>
+      <a ${isDrill?'aria-current="step"':''} href="#${lessonLink(t,'practice')}">تمرین ${n(Math.min(position,t.questions.length))}/${n(t.questions.length)}</a>
+    </div>
+    ${isDrill ? drill(t,next) : `<article class="panel lesson-body">
+      <h2>قاعده</h2><p>${esc(t.text)}</p>
+      <section class="example" id="example"><h2>مثال حل‌شده</h2><p>${esc(t.example)}</p>${lessonVisual(t)}</section>
+      <section class="trap"><h2>دام رایج</h2><p>${esc(t.trap)}</p></section>
+      <div class="actions">${link(practiceStage(t) ? 'ادامهٔ تمرین این مبحث' : 'تمرین این مبحث',lessonLink(t,'practice'),'primary')}</div>
+      <details class="fold"><summary>مرجع این مبحث</summary>${sourceCitation(t)}</details>
+      <details class="fold"><summary>یادداشت خودم</summary><label for="note">کدام قسمت را باید دوباره مرور کنم؟</label><textarea id="note" data-note="${t.id}" maxlength="1200" rows="3">${esc(state.notes[t.id])}</textarea></details>
+    </article>
+    ${!state.focus&&related(t).length?'<aside class="panel related"><h2>مبحث‌های مرتبط</h2><div class="actions">'+related(t).map(item=>link(esc(item.title),lessonLink(item),'subtle')).join('')+'</div></aside>':''}`}
+  </div>`;
+}
+
+function lessonVisual(t) {
+  const visual = comparisons[t.id];
+  const interactive = visualCases[t.id];
+  if (visual) return `<div class="visual"><h3>${esc(visual.title)}</h3><div class="table-wrap">
+    <table><thead><tr>${visual.columns.map(col=>'<th scope="col">'+esc(col)+'</th>').join('')}</tr></thead>
+    <tbody>${visual.rows.map(row=>'<tr><th scope="row">'+esc(row[0])+'</th>'+row.slice(1).map(cell=>'<td>'+esc(cell)+'</td>').join('')+'</tr>').join('')}</tbody></table>
+  </div></div>`;
+  if (!interactive) return '';
+  return `<div class="visual" id="interactive-visual"><h3>${esc(interactive.title)}</h3><p>${esc(interactive.label)}</p>
+    <div class="actions">${interactive.choices.map((choice,i)=>'<button class="button compact '+(i===visualIndex?'primary':'subtle')+'" data-action="visual" data-value="'+i+'" aria-pressed="'+(i===visualIndex)+'">'+esc(choice)+'</button>').join('')}</div>
+    <div role="status">${visualResult(interactive,t.id)}</div></div>`;
+}
+
+function visualResult(visual,id) {
+  if (id==='logic-spatial') {
+    const arrows=['↑','→','↑'];
+    return `<div class="spatial-demo spatial-${visualIndex}" aria-hidden="true"><b>${arrows[visualIndex]}</b><span>●</span></div><p>${esc(visual.notes[visualIndex])}</p>`;
+  }
+  return `<div class="visual-chips" dir="ltr">${visual.samples[visualIndex].map(sample=>'<b>'+esc(sample)+'</b>').join('')}</div><p>${esc(visual.notes[visualIndex])}</p>`;
+}
+
+function commonLessonTitle(t) {
+  if (state.recent !== t.id) {
+    state.recent = t.id;
+    save();
+  }
+}
+
+function drill(t,next) {
+  const at = state.progress[t.id] || 0;
+  if (at >= t.questions.length) return `<section class="panel finished">
+    <h2>تمرین مبحث کامل شد</h2>
+    <p>کارت پاسخ‌های غلط و کم‌اطمینان در صف مرور ثبت شده است.</p>
+    <div class="actions">${studyDone(t.id)?next:btn('تکمیل مبحث','complete',t.id,'primary')}${link('بازگشت به امروز','home')}${btn('شروع دوبارهٔ تمرین','restart-topic',t.id,'quiet')}</div>
+    </section>`;
+  const q = t.questions[at];
+  const selected = lessonAttempt?.qid === q.id ? lessonAttempt.option : null;
+  const options = drillChoices(q);
+  const checked = selected !== null;
+  const right = checked && options[selected] === q.answer;
+  return `<section class="panel question">
+    <div class="section-head"><span class="eyebrow">تمرین تألیفی · سؤال ${n(at+1)} از ${n(t.questions.length)}</span>${link('برگشت به توضیح',lessonLink(t),'quiet compact')}</div>
+    ${showBar(at+1,t.questions.length,'قدم تمرین')}
+    <h2 tabindex="-1">${esc(q.q)}</h2>
+    <div class="option-list">${options.map((option,i)=>{
+      const cls = checked ? option===q.answer?' right':i===selected?' wrong':'' : '';
+      return '<button class="choice'+cls+'" data-action="practice-choice" data-value="'+i+'"'+(checked?' disabled':'')+'><span class="choice-number">'+n(i+1)+'</span><span>'+esc(option)+'</span></button>';
+    }).join('')}</div>
+    ${checked?`<div class="explanation" tabindex="-1">
+      <h3>${right?'درست است':'پاسخ درست: '+esc(q.answer)}</h3><p>${esc(q.why)}</p>
+      <p class="muted">${right?'چقدر به پاسخت مطمئن بودی؟':'این سؤال برای مرور دوباره زمان‌بندی می‌شود.'}</p>
+      <div class="actions">${right?btn('مطمئن بودم','practice-next','ok','primary')+btn('حدس زدم','practice-next','guess'):btn('سؤال بعد','practice-next','wrong','primary')}</div>
+    </div>`:''}
+  </section>`;
+}
+
+function normalize(value) {
+  return value.toLowerCase().replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/[‌\s]+/g,' ').trim();
+}
+
+function subjectCard(s) {
+  const rows = topics.filter(t=>t.subject===s.id);
+  return `<a class="subject-tile" href="#map/subject/${s.id}"><span class="pill">${n(s.weight)}٪</span>
+    <h3>${esc(s.name)}</h3><span>${n(count(rows,t=>studyDone(t.id)))} از ${n(rows.length)} مبحث</span>
+    ${showBar(count(rows,t=>studyDone(t.id)),rows.length,'مطالعه شده')}</a>`;
+}
+
+function matchLessons() {
+  const term = normalize(search);
+  return term ? topics.filter(t=>normalize(t.title+' '+t.text+' '+t.goal+' '+subjectIndex.get(t.subject).name).includes(term)).slice(0,24) : [];
+}
+
+function searchResult() {
+  if (!normalize(search)) return '';
+  const rows = matchLessons();
+  return rows.length ? '<ul class="topic-list">'+rows.map(t=>'<li><a href="#'+lessonLink(t)+'"><span>'+esc(t.title)+'</span><small>'+esc(subjectIndex.get(t.subject).name)+'</small><span class="arrow" aria-hidden="true">←</span></a></li>').join('')+'</ul>'
+    : '<p class="empty-note">مبحثی با این عبارت پیدا نشد.</p>';
+}
+
+function mapView(id,sub) {
+  if (id==='subject' && subjectIndex.has(sub)) {
+    const s = subjectIndex.get(sub);
+    return `<a class="text-link" href="#map">← نقشه و همهٔ درس‌ها</a>${pageHead(esc(s.name),'سهم در آزمون کتبی '+n(s.weight)+'٪')}
+      <section class="panel"><ul class="topic-list">${topics.filter(t=>t.subject===sub).map((t,index)=>'<li><a href="#'+lessonLink(t,practiceStage(t))+'"><span class="state-dot '+(studyDone(t.id)?'completed':'')+'">'+(studyDone(t.id)?'✓':n(index+1))+'</span><span>'+esc(t.title)+'</span><small>'+n(t.minutes)+' دقیقه</small><span class="arrow" aria-hidden="true">←</span></a></li>').join('')}</ul></section>
+      <section class="panel subject-scope"><h2>دامنهٔ مطالعه</h2><p>${esc(scopeNotes[sub])}</p></section>`;
+  }
+  const map = maps.find(item=>item.key===id);
+  return pageHead('نقشه و درس‌ها','هر گره به مبحث خودش باز می‌شود. جملهٔ بین گره‌ها رابطه را توضیح می‌دهد.')+
+    `<section class="panel map-panel">
+      <div class="map-switch" aria-label="انتخاب نقشه"><a class="button ${map?'subtle':'primary'}" href="#map" ${map?'':'aria-current="true"'}>نقشهٔ کلی</a>${maps.map(item=>'<a class="button '+(item===map?'primary':'subtle')+'"'+(item===map?' aria-current="true"':'')+' href="#map/'+item.key+'">'+esc(item.title)+'</a>').join('')}</div>
+      ${map ? '<ol class="map-flow">'+map.nodes.map(([topic,title,edge],i)=>'<li><a href="#lesson/'+topic+'"><span class="node-index" aria-hidden="true">'+n(i+1)+'</span><strong>'+esc(title)+'</strong><span>باز کردن مبحث ←</span></a>'+(i<map.nodes.length-1?'<div class="relation"><span aria-hidden="true">↓</span>'+esc(edge)+'</div>':'')+'</li>').join('')+'</ol>'
+       : '<h2 class="map-root">یک مراجعهٔ سرپایی، از پذیرش تا نتیجه</h2><ul class="map-branches">'+branches.map(([title,relation,ids])=>'<li><h3>'+esc(title)+'</h3><p>'+esc(relation)+'</p><ul>'+ids.map(id=>'<li><a href="#lesson/'+id+'">'+esc(topicIndex.get(id).title)+'</a></li>').join('')+'</ul></li>').join('')+'</ul>'}
+    </section>
+    <section class="panel find-panel"><label for="search">جست‌وجو در مباحث</label><input id="search" type="search" value="${esc(search)}" placeholder="مثلاً تطبیق هویت یا نمره"><div id="search-results">${searchResult()}</div></section>
+    ${[['specialty','تخصصی · ۷۰٪'],['general','عمومی · ۳۰٪']].map(([group,label])=>'<section class="subjects"><h2>'+label+'</h2><div class="subject-grid">'+subjects.filter(s=>s.group===group).map(subjectCard).join('')+'</div></section>').join('')}`;
+}
+
+function reviewView(mode) {
+  const kind = mode==='weak' ? 'weak' : 'due';
+  const queue = reviewQueue(state,kind);
+  const remaining = queue.filter(q=>!reviewSeen.has(q.id));
+  const q = remaining[0];
+  const heading = pageHead('مرور از حافظه','قبل از دیدن جواب، آن را بلند بگو یا یادداشت کن.');
+  const tabs = `<div class="actions review-tabs">${link('سررسیدشده · '+n(reviewQueue(state,'due').length),'review',kind==='due'?'primary':'subtle')}${link('غلط و حدسی · '+n(reviewQueue(state,'weak').length),'review/weak',kind==='weak'?'primary':'subtle')}</div>`;
+  if (!q) {
+    return heading+tabs+`<section class="panel finished"><h2>${queue.length?'این دور تمام شد':'این صف خالی است'}</h2><p>${kind==='weak'?'پاسخ‌های غلط و حدسی اینجا دیده می‌شوند.':'اگر کارتی را یادت نیاید، پنج دقیقه بعد دوباره آمادهٔ مرور می‌شود.'}</p>
+    <div class="actions">${queue.length?btn('مرور دوباره','review-reset','','subtle'):link('ادامهٔ مطالعه','home','primary')}</div></section>`;
+  }
+  const t = topicIndex.get(q.topic);
+  return heading+tabs+`<article class="panel question"><div class="section-head"><span class="eyebrow">${esc(t.title)}</span><span>${n(remaining.length)} کارت در این دور</span></div>
+    <h2 tabindex="-1">${esc(q.q)}</h2>
+    ${reviewShown?`<div class="explanation"><h3>${esc(q.answer)}</h3><p>${esc(q.why)}</p></div><div class="actions">${btn('یادم بود','review-rate',q.id+'|ok','primary')}${btn('دوباره مرور کنم','review-rate',q.id+'|again')}${link('برگشت به درس',lessonLink(t),'quiet')}</div>`
+      :'<div class="actions">'+btn('نمایش پاسخ','review-reveal','','primary')+btn('رد کردن فعلاً','review-skip',q.id,'quiet')+'</div>'}
+  </article>`;
+}
+
+function examView() {
+  const exam = state.exam;
+  if (!exam) return pageHead('آزمون و تعیین سطح','پاسخ‌ها تا زمان تحویل ذخیره می‌شوند. نمرهٔ منفی یک‌سوم است.')+
+    `<div class="home-grid"><section class="panel"><h2>آزمون جامع</h2><p>۵۰ سؤال تألیفی. ترکیب سؤال‌ها تقریبی و بر اساس سهم عمومی و تخصصی دفترچه است.</p>${btn('شروع آزمون جامع','exam-start','mixed','primary')}</section>
+    <section class="panel"><h2>تعیین سطح</h2><p>دو سؤال از هر درس برای پیدا کردن نقطهٔ شروع. در مجموع ۲۶ سؤال.</p>${btn('شروع تعیین سطح','exam-start','diagnostic')}</section></div>
+    ${state.lastExam?'<div class="actions">'+link('نتیجهٔ آخرین آزمون','result')+'</div>':''}`;
+  const id = exam.ids[exam.index];
+  const q = questionIndex.get(id);
+  return `${pageHead(exam.mode==='mixed'?'آزمون جامع':'تعیین سطح','سؤال '+n(exam.index+1)+' از '+n(exam.ids.length)+' · '+n(Object.keys(exam.answers).length)+' پاسخ داده شده')}
+    <div class="exam-layout"><section class="panel question">
+      <div class="section-head"><span class="eyebrow">${esc(subjectIndex.get(q.subject).name)}</span>${link('ذخیره و خروج','home','quiet compact')}</div>
+      ${showBar(exam.index+1,exam.ids.length,'موقعیت سؤال')}
+      <h2 tabindex="-1">${esc(q.q)}</h2>
+      <div class="option-list">${exam.choices[id].map((option,i)=>{
+        const selected = exam.answers[id]===option;
+        return '<button class="choice'+(selected?' selected':'')+'" data-action="exam-choice" data-value="'+i+'" aria-pressed="'+selected+'"><span class="choice-number">'+n(i+1)+'</span><span>'+esc(option)+'</span></button>';
+      }).join('')}</div>
+      <div class="actions">${exam.index>0?btn('قبلی','exam-go',exam.index-1):''}${exam.index<exam.ids.length-1?btn('بعدی','exam-go',exam.index+1,'primary'):''}${exam.answers[id]?btn('پاک کردن پاسخ','exam-clear','','quiet'):''}</div>
+    </section><aside class="panel exam-grid"><h2>سؤال‌ها</h2><div class="question-grid">
+      ${exam.ids.map((qid,i)=>'<button class="day '+(i===exam.index?'chosen ':'')+(exam.answers[qid]?'answered':'')+'" aria-current="'+(i===exam.index?'true':'false')+'" aria-label="سؤال '+n(i+1)+(exam.answers[qid]?'، پاسخ داده شده':'، بی‌پاسخ')+'" data-action="exam-go" data-value="'+i+'">'+n(i+1)+'</button>').join('')}
+      </div>${btn('تحویل و دریافت نتیجه','exam-finish','','primary')}</aside></div>`;
+}
+
+function resultView() {
+  const exam = state.lastExam;
+  if (!exam) return pageHead('نتیجهٔ آزمون')+link('رفتن به آزمون','exam','primary');
+  const result = score(exam);
+  const rows = subjects.map(s=>({s,r:score(exam,exam.ids.filter(id=>questionIndex.get(id).subject===s.id))})).filter(row=>row.r.total);
+  const row = ({s,r})=>'<tr><th scope="row"><a href="#map/subject/'+s.id+'">'+esc(s.name)+'</a></th><td>'+n(r.correct)+'</td><td>'+n(r.wrong)+'</td><td>'+n(r.blank)+'</td><td>'+n(r.grade)+'٪</td></tr>';
+  const breakdown = q=>`<details class="fold"><summary>${esc(q.q)}</summary><p>پاسخ تو: ${esc(exam.answers[q.id]||'بی‌پاسخ')}</p><p><strong>پاسخ درست: ${esc(q.answer)}</strong></p><p>${esc(q.why)}</p>${link('درس مربوط','lesson/'+q.topic,'subtle compact')}</details>`;
+  return pageHead('نتیجهٔ آزمون','نمرهٔ تمرینی با کسر یک‌سوم هر پاسخ غلط.')+
+    `<section class="panel"><div class="scoreline"><strong>${n(result.grade)}٪</strong><span>${n(result.correct)} درست · ${n(result.wrong)} غلط · ${n(result.blank)} بی‌پاسخ</span></div>
+      <div class="table-wrap"><table><thead><tr><th>درس</th><th>درست</th><th>غلط</th><th>خالی</th><th>نمره</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>
+      <div class="actions">${link('مرور اشتباهات','review/weak','primary')}${link('بازگشت به امروز','home')}</div>
+    </section>
+    <section class="panel answers"><h2>کلید و توضیح</h2>
+      ${exam.ids.map(id=>questionIndex.get(id)).filter(q=>exam.answers[q.id]!==q.answer).map(breakdown).join('')}
+      <details class="fold"><summary>دیدن توضیح پاسخ‌های درست</summary>${exam.ids.map(id=>questionIndex.get(id)).filter(q=>exam.answers[q.id]===q.answer).map(breakdown).join('')||'<p>پاسخ درست ثبت نشده است.</p>'}</details>
+    </section>`;
+}
+
+function coverage() {
+  const rows = subjects.map(subject => {
+    const lessons = topics.filter(t=>t.subject===subject.id);
+    return '<tr><th scope="row"><a href="#map/subject/'+subject.id+'">'+esc(subject.name)+'</a></th><td>'+n(subject.weight)+'٪</td><td>'+n(lessons.length)+'</td><td>'+n(count(bank,q=>q.subject===subject.id))+'</td><td>'+esc(scopeNotes[subject.id])+'</td></tr>';
   });
-}
-questions.push(...makeItems(`
-records|دو مراجعه‌کننده هم‌نامند. قبل از پیوند نتیجه آزمایش کدام اقدام مناسب است؟|تطبیق شناسه پرونده و یک مشخصه مستقل|انتخاب اولین نام|مقایسه نام پزشک|استفاده از تاریخ امروز|تشابه نام برای انتساب نتیجه کافی نیست. تطبیق هویت از مخلوط شدن سوابق جلوگیری می‌کند.
-records|در فرم پیگیری، امضا هست اما متن درباره بیماری دیگر است. مشکل اصلی چیست؟|ناسازگاری محتوایی|نبود امضا|ترتیب قفسه|تأخیر در بایگانی|تکمیل خانه‌های فرم صحت بالینی محتوا را تضمین نمی‌کند.
-records|بیمار برای پیگیری برگشته و شماره قبلی را همراه ندارد. در روش واحد اولین اقدام چیست؟|جستجو و تطبیق در نمایه بیماران|دادن شماره تازه|ثبت به نام همراه|استفاده از شماره ویزیت قبلی به عنوان ویزیت جدید|شناسه بیمار ثابت است؛ مراجعه جدید باید جداگانه زیر همان هویت ثبت شود.
-archive|در روش انتهایی کدام پرونده زودتر چیده می‌شود؟|71-05-12|01-06-12|03-02-13|01-01-14|گروه ۱۲ مقدم است و در تساوی گروه انتهایی، ۰۵ پیش از ۰۶ قرار می‌گیرد.
-archive|در روش سریال–واحد شماره دوم بیمار ۸۱۲ است. سوابق قبلی کجا می‌روند؟|زیر شماره ۸۱۲|همیشه زیر شماره اول|در نمایه بیماری|به بایگانی امحا|پرونده‌های قبلی زیر جدیدترین شماره گردآوری می‌شوند.
-archive|پرونده در قفسه نیست و کارت جایگزین نام درمانگاه را نشان می‌دهد. اقدام مناسب چیست؟|پیگیری تحویل از درمانگاه|ایجاد شماره جدید|حذف کارت|اعلام فقدان دائمی|کارت جایگزین مسیر امانت را نشان می‌دهد.
-hit|یک پیام نتیجه با شناسه ثابت دوبار می‌رسد. سامانه چگونه از ثبت تکراری جلوگیری کند؟|بررسی شناسه و نسخه پیام|حذف همه نتایج هم‌نام|رد همه پیام‌های همان بیمار|ارسال دوباره درخواست آزمایش|شناسه و نسخه، ارسال تکراری را از نتیجه جدید یا اصلاحیه متمایز می‌کنند.
-hit|نتیجه در LIS نهایی شده اما در پرونده دیده نمی‌شود. ابتدا چه چیزی قابل پیگیری است؟|وضعیت ارسال و تطبیق شناسه سفارش|رنگ فرم|شماره قفسه|نام شرکت بیمه|ردیابی سفارش و پیام نتیجه محل قطع گردش اطلاعات را مشخص می‌کند.
-terms|در خلاصه ویزیت، arthralgia نوشته شده است. کدام ترجمه دقیق‌تر است؟|درد مفصل|التهاب مفصل|برداشت مفصل|تصویربرداری مفصل|arthr به مفصل و algia به درد اشاره دارد؛ درد به تنهایی التهاب را اثبات نمی‌کند.
-math|از ۲۴۰ مراجعه، فراوانی نسبی پیگیری‌ها ۰٫۳۵ است. تعداد پیگیری‌ها؟|۸۴|۳۵|۷۲|۹۶|۲۴۰ ضرب در ۰٫۳۵ برابر ۸۴ است.
-math|اگر از هر مشاهده ۳ کم و حاصل در ۲ ضرب شود، میانگین اولیه ۱۴ به چند می‌رسد؟|۲۲|۲۵|۱۱|۲۸|میانگین نیز همان تبدیل خطی را می‌پذیرد: ۲ ضرب در (۱۴ منهای ۳).
-math|از ۶۰ نفر، ۲۵ نفر در کلاس الف، ۲۰ نفر در ب و ۸ نفر در هر دو هستند. چند نفر در هیچ‌کدام نیستند؟|۲۳|۱۵|۳۷|۷|اجتماع برابر ۲۵ به علاوه ۲۰ منهای ۸ یعنی ۳۷ است. ۲۳ نفر بیرون اجتماع‌اند.
-`, 'applied-'));
-const mockBank = makeItems(`
-records|در شرح حال، بیمار سرگیجه گزارش می‌کند؛ فشار خون نیز اندازه‌گیری می‌شود. کدام داده عینی است؟|عدد فشار اندازه‌گیری‌شده|احساس سرگیجه|نگرانی بیمار|شرح خستگی بیمار|اندازه‌گیری قابل مشاهده و ثبت است؛ سه گزینه دیگر گزارش بیمارند.
-records|فرم سرپایی نتیجه ارزیابی دارد اما زمان مراجعه درج نشده. کدام قابلیت بیشتر آسیب می‌بیند؟|بازسازی ترتیب وقایع|تعیین جنسیت|انتخاب قفسه انتهایی|تشخیص نوع فرم|بدون زمان ثبت نمی‌توان سیر تغییرات را با اطمینان مرتب کرد.
-records|دو شناسه برای یک بیمار تأیید شده است. هنگام رفع تکرار چه چیزی باید حفظ شود؟|رابطه هر مراجعه با اسناد و سابقه اصلاح|فقط آخرین نسخه چاپی|فقط نام خانوادگی|فقط شماره جدید|یکپارچه‌سازی هویت نباید منشأ و ارتباط اسناد را از بین ببرد.
-records|در پرونده، گزارش داروی نسخه‌شده با فهرست داروهای ثبت‌شده تعارض دارد. بازبین چه کند؟|ارجاع اختلاف برای بررسی مسئول ثبت|انتخاب داروی رایج‌تر|حذف هر دو فهرست|حدس بر پایه سن|بازبین نقص را مشخص می‌کند؛ تصحیح بالینی باید مستند و قابل انتساب باشد.
-archive|در روش انتهایی بین 81-24-06 و 18-24-06 کدام مقدم است؟|18-24-06|81-24-06|هر دو یک شماره‌اند|بدون نام قابل تعیین نیست|دو گروه راست برابرند. گروه چپ ۱۸ قبل از ۸۱ قرار می‌گیرد.
-archive|بیمار در سه مراجعه سه شماره دارد و هر پوشه جدا مانده است. کدام روش استفاده شده؟|سریال|واحد|سریال–واحد با تجمیع کامل|ترتیب الفبایی|سه شماره و سه پرونده مستقل مشخصه شماره‌دهی سریال است.
-archive|در روش مستقیم کدام شماره بعد از ۰۰۹۹۹ می‌آید؟|۰۱۰۰۰|۰۰۰۰۱|۰۹۹۹۰|۱۰۰۰۰|ترتیب مستقیم بر ارزش عدد کامل استوار است.
-terms|در گزارش، gastroscopy ثبت شده. چه کاری توصیف می‌شود؟|مشاهده داخل معده با ابزار|برداشت معده|برش معده|درد معده|پسوند scopy مشاهده با ابزار و gastr به معده اشاره دارد.
-terms|در دو گزارش، proximal و distal برای آسیب ساعد آمده‌اند. ضایعه نزدیک‌تر به آرنج کدام است؟|proximal|distal|lateral به تنهایی|medial به تنهایی|آرنج نسبت به مچ به اتصال اندام به تنه نزدیک‌تر است.
-terms|واژه dermatitis درباره کدام فرایند است؟|التهاب پوست|برداشت پوست|درد عصب|شکستگی استخوان|dermat به پوست و itis به التهاب اشاره می‌کند.
-hit|پزشک گزارش تصویربرداری را دارد اما تصویر اصلی را برای مقایسه می‌خواهد. کدام سامانه مناسب‌تر است؟|PACS|MPI|LIS|سامانه نوبت‌دهی|PACS تصاویر را ذخیره می‌کند و برای بازیابی در دسترس می‌گذارد.
-hit|پزشک وارد سامانه شده ولی اجازه دیدن یک پرونده خاص را ندارد. کدام کنترل عمل کرده؟|مجوزدهی|احراز هویت ناموفق|پشتیبان‌گیری|نمایه‌سازی|ورود موفق هویت را اثبات کرده؛ کنترل بعدی مجاز بودن این عملیات را می‌سنجد.
-hit|پیام آزمایش به بیمار درست رسیده ولی واحد اندازه‌گیری منتقل نشده است. چه چیزی آسیب دیده؟|تفسیر معنای نتیجه|فقط سرعت شبکه|فقط هویت پزشک|فقط زمان ارسال|انتقال عدد بدون واحد می‌تواند به تفسیر متفاوت منجر شود.
-hit|پس از بازیابی پایگاه داده، تیم می‌خواهد مطمئن شود ویزیت‌ها به بیماران صحیح متصل‌اند. کدام آزمون مرتبط است؟|تطبیق شناسه بیمار و ارتباط مراجعه‌ها|تغییر رنگ داشبورد|شمارش کاربران آنلاین|چاپ فهرست شیفت|بازیابی فایل به تنهایی صحت ارتباط رکوردها را نشان نمی‌دهد.
-law|در مثال آموزشی نرخ پایه صفحه ۱۱ جزوه، سهم ۷ درصدی بر مأخذ ۱۰۰ واحد چقدر است؟|۷ واحد|۲۰ واحد|۳۰ واحد|۳ واحد|سهم بیمه‌شده در مثال جزوه هفت درصد مأخذ است.
-law|برای دسته‌بندی کمک هزینه ازدواج در فصل تعهدات جزوه کدام بخش را باز می‌کنی؟|تعهدات کوتاه‌مدت|مستمری بازنشستگی|مستمری بازماندگان|ساختار هیئت امنا|صفحه ۲۳ جزوه کمک ازدواج را در گروه تعهدات کوتاه‌مدت آورده است.
-org|بودجه سالانه برای تصویب آماده می‌شود. کدام ترتیب با صفحات ۱۴ تا ۱۶ جزوه سازگار است؟|مدیرعامل، هیئت مدیره، هیئت امنا|هیئت امنا، شعبه، پزشک|هیئت نظارت، پزشک، مدیرعامل|شعبه، هیئت نظارت، بانک|مدیرعامل تهیه می‌کند، هیئت مدیره بررسی و تدوین می‌کند و هیئت امنا تصویب می‌کند.
-org|در جلسه هیئت مدیره چهار عضو حاضرند و فقط دو نفر موافق‌اند. طبق صفحه ۱۶ چه نتیجه‌ای می‌گیری؟|جلسه رسمیت دارد ولی تصمیم رأی کافی ندارد|تصمیم معتبر است|جلسه با چهار نفر رسمیت ندارد|رأی مدیرعامل همیشه کافی است|حداقل چهار حاضر و سه رأی موافق دو شرط جداگانه‌اند.
-religion|کارمند هزینه‌ای را اشتباهاً کمتر از مبلغ واقعی ثبت کرده است. کدام رفتار با صداقت سازگارتر است؟|اعلام خطا و درخواست اصلاح|پنهان کردن اختلاف|تغییر رسید|سرزنش مراجعه‌کننده|شفاف کردن خطا و اصلاح مستند آن از مصادیق صداقت است.
-persian|در جمله «پرستار نتیجه را به پزشک رساند»، گیرنده نتیجه کیست؟|پزشک|پرستار|نتیجه|فعل جمله|گروه «به پزشک» گیرنده را مشخص می‌کند؛ «نتیجه» مفعول است.
-math|فراوانی سه گروه به‌ترتیب ۶ و ۱۰ و ۴ است. فراوانی نسبی گروه دوم چند درصد است؟|۵۰٪|۱۰٪|۴۰٪|۶۰٪|مجموع ۲۰ است و ۱۰ تقسیم بر ۲۰ برابر نیم است.
-math|میانگین پنج عدد برابر ۱۲ است. با افزودن عدد ۱۸ میانگین تازه چیست؟|۱۳|۱۵|۱۲|۱۸|مجموع اولیه ۶۰ بوده است. ۷۸ تقسیم بر ۶ برابر ۱۳ است.
-social|فردی با ورود به یک سازمان، قواعد رفتاری آن را از همکاران می‌آموزد. کدام مفهوم مناسب است؟|جامعه‌پذیری|تفکیک قوا|تابعیت|تمرکز اداری|یادگیری هنجارها و انتظارهای جمع نمونه‌ای از جامعه‌پذیری است.
-english|Choose the correct sentence about a completed visit yesterday.|The patient arrived yesterday.|The patient arrives yesterday.|The patient has arrive yesterday.|The patient arriving yesterday.|A finished event at a specified past time takes the simple past.
-logic|همه پرونده‌های ناقص علامت دارند. یک پرونده علامت دارد. درباره ناقص بودنش چه می‌دانیم؟|اطلاعات کافی نداریم|قطعاً ناقص است|قطعاً کامل است|هیچ پرونده کاملی علامت ندارد|گزاره فقط جهت ناقص بودن به علامت داشتن را تضمین می‌کند.
-computer|فرمول =B2*$F$1 یک ردیف پایین کپی می‌شود. کدام حاصل درست است؟|=B3*$F$1|=B2*$F$2|=B3*$F$2|=B2*$F$1|ارجاع نسبی B2 تغییر می‌کند و سطر و ستون F1 ثابت می‌مانند.
-`, 'reserved-');
-
-const reading = {
-  records: ['مدارک پزشکی، ص ۲ تا ۶، ۱۰ تا ۱۲ و ۱۷', 'مسیر یک مراجعه را دنبال کن. پذیرش مشخصات را کنترل می‌کند، بایگانی سابقه را تحویل می‌دهد و بازگشت آن را پیگیری می‌کند. کدگذار تشخیص ثبت‌شده را به کد تبدیل می‌کند و واحد آمار از داده‌ها گزارش می‌سازد. اگر گزارش ناقص است، اول مشخص کن نقص در کدام مرحله ایجاد شده است.'],
-  terms: ['اصطلاحات پزشکی، ص ۳، ۱۰، ۱۲ و ۱۵', 'در واژهٔ Cholecystectomy ابتدا پسوند ectomy را جدا کن که از برداشتن با جراحی خبر می‌دهد. ریشهٔ cholecyst به کیسهٔ صفرا اشاره دارد. در حرکت اندام‌ها abduction دور شدن از خط میانی بدن و adduction نزدیک شدن به آن است. هر دو حرکت را با بازو اجرا کن.'],
-  archive: ['اصول بایگانی در مدیریت اطلاعات، ص ۱۷ تا ۲۱ و مدارک پزشکی، ص ۱۰ تا ۱۲', 'مبنای چیدن پرونده را از روش یافتن آن جدا کن. در چیدمان الفبایی، ورود نامی در میانه ممکن است به جابه‌جایی نیاز داشته باشد. در چیدمان عددی متوالی، برای رسیدن از نام به شماره به نمایه نیاز داری. هنگام خروج پرونده، مقصد را هم ثبت کن تا محل آن قابل پیگیری باشد.'],
-  hit: ['فناوری اطلاعات سلامت، ص ۲۴۱، ۳۵۰ تا ۳۵۴ و ۴۳۲', 'برای تحلیل نوبت‌دهی، درخواست بیمار را ورودی، بررسی ظرفیت را فرایند و تأیید نوبت را خروجی بگیر. در درخواست پیشنهاد (RFP) هدف و نیاز را توضیح بده. پس از اجرا، زمان انتظار را در دو بازهٔ مشابه مقایسه کن. این شاخص حتی بدون تبدیل به پول قابل اندازه‌گیری است. شروع دوره مربوط به ۱۳۹۰ است.'],
-  law: ['جزوه قانون تأمین اجتماعی، ص ۲ و مادهٔ ۲ قانون', 'سه نقش را از هم جدا کن. بیمه‌شده مستقیماً مشمول مقررات است. افراد خانواده در صورت احراز شرایط به تبع او از مزایا استفاده می‌کنند. کارفرما شخص حقیقی یا حقوقی است که کار به دستور یا حساب او انجام می‌شود. کارگاه محل انجام کار است. ارقام تقریبی ص ۳ را مبنای تست قرار نده.'],
-  org: ['جزوه رسمی شناخت سازمان، ص ۴۵ تا ۴۷', 'برای تشخیص نوع مرکز، خدمت اصلی را پیدا کن. درمانگاه عمومی برای خدمات پزشکی عمومی و تشخیص سرپایی است. دی‌کلینیک جراحی محدود انجام می‌دهد. واحد طب کار با پیشگیری از آسیب‌های شغلی و تناسب سلامت فرد با شغل سروکار دارد.'],
-  math: ['ای‌استخدام، ص ۱۰۳', 'برای شمارش اعضای اجتماع دو مجموعه، اندازه‌ها را جمع و تعداد مشترک‌ها را یک بار کم کن. اگر تعداد افراد خارج هر دو گروه را خواستند، اندازهٔ اجتماع را از کل کم کن.'],
-  logic: ['ای‌استخدام، ص ۳۱۰', 'در درک مطلب، قیدهای متن را حفظ کن. «بعضی» وجود دست‌کم یک نمونه را تضمین می‌کند. برای رد یک نتیجهٔ کلی، حالتی پیدا کن که متن در آن درست باشد و نتیجه برقرار نباشد.'],
-  computer: ['ای‌استخدام، ص ۴۰۶ و راهنمای Microsoft Excel', 'اصلاح صفحهٔ ۴۰۶ برای اکسل ویندوز، هر دو جهت با یک میان‌بر چاپ شده‌اند. برای برگهٔ بعدی Ctrl + Page Down و برای برگهٔ قبلی Ctrl + Page Up را بزن. برای تمرین مرتب‌سازی، یک جدول چندستونی بساز و بررسی کن که اطلاعات هر ردیف با هم جابه‌جا شوند.'],
-  social: ['ای‌استخدام، ص ۵۳۳ و اصل ۴۴ قانون اساسی', 'سه بخش نظام اقتصادی در متن اصل ۴۴ دولتی، تعاونی و خصوصی‌اند. هنگام پاسخ، به تفاوت میان نام بخش و نمونهٔ فعالیت اقتصادی توجه کن.'],
-  religion: ['ای‌استخدام، ص ۶۸۳', 'ترتیب نماز و خطبه‌ها را در دو سطر بنویس. در نماز جمعه خطبه‌ها پیش از نماز و در نماز عید فطر و قربان پس از نماز قرار می‌گیرند.'],
-  persian: ['ای‌استخدام، ص ۸۶۵', 'برای تشخیص معنای کنایی، کل عبارت را با یک فعل ساده جایگزین کن. «آبروی او را برد» یعنی او را بدنام کرد. در «سیل پل را برد» فعل معنای مستقیم دارد.'],
-  english: ['ای‌استخدام، ص ۱۰۴۳', 'در جملهٔ The nurse who called is here واژهٔ who به شخص برمی‌گردد و فاعل called است. در The nurse whose phone rang واژهٔ whose مالکیت را نشان می‌دهد. به واژهٔ بلافاصله بعد از جای خالی دقت کن.']
-};
-
-const reviewItems = makeItems(`
-records|پرونده برای ویزیت از قفسه خارج شده و هنوز برنگشته است. پیگیری اصلی با کدام واحد است؟|بایگانی|کدگذاری|آمار|حسابداری|تحویل، کنترل بازگشت و قرار دادن مجدد در قفسه به گردش پرونده مربوط است.
-records|تشخیص پزشک خوانا و کامل است، اما برای گزارش برحسب طبقهٔ بیماری آماده نیست. گام بعد چیست؟|تخصیص کد طبقه‌بندی|صدور شناسهٔ بیمار|بازنویسی تشخیص توسط پذیرش|تغییر شمارهٔ پرونده|با کدگذاری می‌توان تشخیص‌های مستند را در گروه‌های قابل شمارش قرار داد.
-records|درمانگاه تعداد افراد یکتا را می‌خواهد. یک نفر سه بار و چهار نفر هرکدام یک بار مراجعه کرده‌اند. چه عددی گزارش شود؟|۵|۷|۴|۳|برای شمارش اشخاص هر بیمار یک بار شمرده می‌شود. تعداد ویزیت‌ها هفت است.
-terms|Cholecystectomy به چه عملی اشاره دارد؟|برداشتن کیسهٔ صفرا|برش مجرای صفرا|تصویربرداری از کبد|ترمیم کیسهٔ صفرا|ریشهٔ واژه کیسهٔ صفرا و پسوند آن برداشتن با جراحی را مشخص می‌کند.
-terms|بازو از کنار تنه به طرف بیرون بلند می‌شود. نام حرکت چیست؟|Abduction|Adduction|Flexion|Rotation|فاصله از خط میانی بیشتر می‌شود. در حرکت برگشت به طرف تنه از Adduction استفاده می‌شود.
-terms|در مقایسهٔ مچ دست با آرنج، نسبت مچ به محل اتصال اندام چگونه است؟|Distal|Proximal|Medial|Superior|مچ از محل اتصال اندام به تنه دورتر است. نزدیک‌تر را proximal می‌نامند.
-archive|در کدام روش اضافه شدن «بهرامی» میان «احمدی» و «جلالی» ممکن است جابه‌جایی ایجاد کند؟|الفبایی|عدد متوالی|سال تشکیل|شمارهٔ انتهایی|موقعیت فیزیکی را ترتیب نام‌ها تعیین می‌کند.
-archive|قفسه‌ها عددی‌اند و مراجعه‌کننده فقط نام و مشخصات هویتی دارد. کدام ابزار مسیر جست‌وجو را کوتاه می‌کند؟|نمایهٔ بیماران|گزارش درآمد|فهرست تشخیص‌ها|تقویم امحا|نمایه مشخصات فرد را به شمارهٔ پرونده پیوند می‌دهد. پیش از انتخاب باید هویت تطبیق داده شود.
-archive|کدام داده برای یافتن پروندهٔ امانت‌داده‌شده در بخش‌ها ضروری‌تر است؟|واحد تحویل‌گیرنده|نوع قفسه|تعداد صفحات|رنگ پوشه|شمارهٔ پرونده به‌تنهایی محل فعلی پروندهٔ خارج از قفسه را نشان نمی‌دهد.
-hit|انتظار از ۴۰ به ۳۰ دقیقه رسیده است. این تغییر چه نوع منفعتی است؟|کمی غیرمالی|صرفاً کیفی|درآمد نقدی|هزینهٔ ثابت|کاهش ده دقیقه‌ای قابل اندازه‌گیری است اما ارزش پولی آن محاسبه نشده است.
-hit|در مدل گردش دادهٔ نوبت‌دهی کدام مورد فرایند است؟|بررسی ظرفیت پزشک|درخواست نوبت|پیام تأیید|مخزن نوبت‌ها|بررسی ظرفیت روی داده عملیات انجام می‌دهد. درخواست و تأیید، داده‌های ورودی و خروجی‌اند.
-hit|برای دعوت از چند فروشنده جهت ارائهٔ راهکار مطابق نیاز درمانگاه چه سندی مناسب است؟|RFP|پروندهٔ سلامت|گزارش رخداد|فرم ترخیص|در درخواست پیشنهاد نیازها و اهداف درج می‌شود تا پیشنهادها بر یک مبنا بررسی شوند.
-law|شرکتی به فرد دستور کار می‌دهد و او در شعبه کار می‌کند. عنوان شعبه به عنوان محل کار چیست؟|کارگاه|کارفرما|بیمه‌شده|بیمه‌گر|در مادهٔ ۲، محل انجام کار از شخصی که کار به دستور او انجام می‌شود جداست.
-law|فردی به تبع بیمه‌شده و طبق شرایط از مزایا استفاده می‌کند. عنوان او در تعریف مادهٔ ۲ چیست؟|خانوادهٔ بیمه‌شده|کارفرما|نمایندهٔ کارفرما|بیمه‌شدهٔ اصلی|عبارت «به تبع» رابطهٔ برخورداری از مزایا را مشخص می‌کند.
-org|برای انجام جراحی محدود با هدف ترخیص سریع، کدام واحد در جزوه معرفی شده است؟|دی‌کلینیک|درمانگاه عمومی|واحد طب کار|شعبهٔ بیمه|یکی از هدف‌های دی‌کلینیک کاهش نیاز به اشغال تخت بستری است.
-org|ارزیابی تناسب توان جسمی کارگر با شغل به کدام واحد مربوط است؟|بهداشت حرفه‌ای و طب کار|دی‌کلینیک|امور مالی|پذیرش سرپایی|پیشگیری از بیماری شغلی و تناسب کار با توان فرد از وظایف این واحد است.
-math|از ۴۰ نفر، ۲۲ نفر فارسی و ۱۸ نفر هوش خوانده‌اند. ۷ نفر هر دو را خوانده‌اند. چند نفر هیچ‌کدام را نخوانده‌اند؟|۷|۰|۱۴|۳۳|اجتماع برابر ۲۲ به‌علاوهٔ ۱۸ منهای ۷ یعنی ۳۳ است. از ۴۰ نفر، ۷ نفر باقی می‌مانند.
-logic|همهٔ پرونده‌های قرمز بررسی شدند. بعضی پرونده‌های امروز قرمزند. کدام نتیجه قطعی است؟|بعضی پرونده‌های امروز بررسی شده‌اند|همهٔ پرونده‌های امروز بررسی شده‌اند|فقط قرمزها بررسی شده‌اند|هیچ پروندهٔ دیگری بررسی نشده است|همان زیرگروه قرمز امروز برای اثبات گزارهٔ وجودی کافی است.
-computer|در Excel ویندوز برای برگشت از برگهٔ سوم به دوم از چه استفاده می‌کنی؟|Ctrl + Page Up|Ctrl + Page Down|Ctrl + Home|Alt + Enter|Page Up همراه Ctrl به برگهٔ قبلی می‌رود. Page Down با Ctrl جهت مخالف دارد.
-social|کدام سه‌گانه با بخش‌های اقتصادی اصل ۴۴ سازگار است؟|دولتی، تعاونی، خصوصی|دولتی، صنفی، شهری|تعاونی، بانکی، عمومی|خصوصی، صنعتی، کشاورزی|صنعت و کشاورزی حوزهٔ فعالیت‌اند. تقسیم‌بندی اصل ۴۴ بر سه بخش دولتی، تعاونی و خصوصی استوار است.
-religion|در کدام مورد خطبه‌ها پیش از رکعت‌های نماز قرار دارند؟|نماز جمعه|نماز عید فطر|نماز عید قربان|هر سه مورد|در جمعه ابتدا خطبه‌ها ایراد می‌شوند. ترتیب نماز عیدین برعکس است.
-persian|«آبروی کسی را بردن» کدام معنا را می‌رساند؟|بدنام کردن|سیراب کردن|رونق دادن|نادیده گرفتن|معنا از کل عبارت کنایی به دست می‌آید و به اعتبار اجتماعی شخص مربوط است.
-english|The clerk ___ checked the file is here.|who|whose|where|when|مرجع شخص است و فعل checked فاعل می‌خواهد. برای مالکیت پیش از اسم از whose استفاده می‌کنیم.
-`, 'reading-v1-');
-for (const item of reviewItems) {
-  item.why += ' · برای مرور، ' + reading[item.subject][0];
-}
-questions.push(...reviewItems);
-
-function readingCard(id) {
-  const [reference, note] = reading[id];
-  const label = id === 'org' ? 'منبع رسمی' : 'مطالعهٔ تکمیلی';
-  return `<section class="card"><span class="pill alt">${label}</span>
-    <h3>${reference}</h3><p>${note}</p>
-    <button class="outline small" data-reading="${id}">تمرین همین مبحث</button></section>`;
+  return pageHead('پوشش و منابع','۱۳ مادهٔ آزمون، با محدودهٔ روشن برای مطالعهٔ داخل برنامه و مرجع تکمیلی.')+
+    `<section class="panel"><h2>جدول پوشش</h2>
+    <p>مبنای سهم‌ها جدول عمومی ص ۹ و جدول شغل سرپایی ص ۲۱ دفترچه است. معیار «تکمیل» در برنامه به مطالعه و انجام تمرین اشاره دارد. آزمون رسمی می‌تواند زیرمبحث‌های دیگری از همین عنوان‌ها را بسنجد.</p>
+    <div class="table-wrap"><table class="coverage"><thead><tr><th>مادهٔ آزمون</th><th>سهم</th><th>مبحث</th><th>تست</th><th>دامنه و ادامهٔ مطالعه</th></tr></thead><tbody>${rows.join('')}</tbody></table></div></section>
+    <section class="panel answers"><h2>فهرست منابع</h2>
+    <ul class="source-list">${Object.values(sources).map(([title,type,url])=>'<li><strong>'+(url?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(title)+'</a>':esc(title))+'</strong><span>'+esc(type)+'</span></li>').join('')}</ul>
+    <details class="fold"><summary>تمرین تکمیلی عمومی و نمونه‌های گذشته</summary><p>همهٔ تست‌های داخل برنامه تألیفی‌اند. فایل‌های ای‌استخدام و فراگیر برای تمرین عمومیِ بیشتر کاربرد دارند. شماره‌صفحه‌ها به نسخهٔ ارسالی اشاره می‌کنند. قواعد حقوقی و داده‌های وابسته به تاریخ را با منبع روز تطبیق بده.</p><p><a href="https://iranestekhdam.ir/storage/medias/2023-10-18/1697604445_soalate-omumi-tamin-ejtemae-1401.pdf" target="_blank" rel="noopener noreferrer">نمونهٔ عمومی تأمین اجتماعی ۱۴۰۱، آرشیو ارسالی کاربران ایران‌استخدام</a></p></details>
+    </section>`;
 }
 
-function readingGuide() {
-  const links = [
-    ['تأمین اجتماعی ۱۳۹۳ · تمرین جدول و مرتب‌سازی در اکسل، ص ۸', 'https://iranestekhdam.ir/storage/medias/2025-11-06/1762408329_Kilid-Tamin-Ejtemaei-93-V1.pdf#page=8'],
-    ['تأمین اجتماعی ۱۳۹۹ · دانش اجتماعی و حقوق اساسی از ص ۲۴ و شناخت سازمان از ص ۲۸', 'https://iranestekhdam.ir/storage/medias/2025-11-05/1762342060_Kilid-Tamin-Ejtemaei-99-V1.pdf#page=24'],
-    ['راهنمای مایکروسافت · میان‌برهای اکسل', 'https://support.microsoft.com/en-us/accessibility/excel/keyboard-shortcuts-in-excel'],
-    ['مادهٔ ۲ قانون تأمین اجتماعی · بازنشر لالکس', 'https://lawlex.ir/laws/tamin-ejtemaee/2']
-  ];
-  return `<section class="card" style="margin-bottom:16px">
-    <h2>مرور منابع در ۱۳ درس</h2>
-    <p>شماره‌ها از اولین صفحهٔ فایل PDF حساب شده‌اند. پنج جزوهٔ بستهٔ سرپایی و بستری، منابع تکمیلی‌اند. برای شناخت سازمان، نسخهٔ رسمی آذر ۱۴۰۵ را بخوان.</p>
-    <div class="actions"><button class="primary" data-reading="special">۱۴ تست تخصصی</button>
-    <button class="outline" data-reading="public">۹ تست عمومی</button></div>
-    <details><summary>راهنمای صفحه‌ها و تمرین هر درس</summary>
-      ${subjects.map(s=>`<p><button class="outline small" data-taskopen="${s.id}">${s.name}</button> ${reading[s.id][0]}</p>`).join('')}
-    </details>
-    <h3>تمرین و بررسی پاسخ‌ها</h3>
-    <p>دو دفترچهٔ قدیمی را ایران استخدام منتشر کرده است. برای مطالب وابسته به سال، جزوهٔ رسمی امسال را ملاک بگیر.</p>
-    ${links.map(([name,url])=>`<p><a href="${url}" target="_blank" rel="noopener">${name} ↗</a></p>`).join('')}
-    <details><summary>فایل‌های معرفی‌شده در تلگرام · بررسی‌نشده</summary>
-      <p>فقط مشخصات پست‌ها بررسی شده است. تمرین‌های سایت از این مجموعه استخراج نشده‌اند.</p>
-      <p><a href="https://t.me/s/Olum_tarbiyati?q=%23عمومی" target="_blank" rel="noopener">جزوه‌های فارسی، معارف، اطلاعات عمومی و فناوری اطلاعات · آرشیو وزارت بهداشت در کانال آموزشی</a></p>
-    </details></section>`;
+function focusMain() {
+  main.focus({preventScroll:true});
+  window.scrollTo({top:0,behavior:'instant'});
 }
 
-const faragirGuide = {
-  math: ['۵ تا ۶۵', 'میانگین در ۱۵ صفحه', 'ص ۸ و ۵۱ · برای میانگین، مجموع را بر تعداد تقسیم کن. برای فراوانی تجمعی تا طبقهٔ ماقبل آخر، کافی است فراوانی طبقهٔ آخر را از کل کم کنی.'],
-  logic: ['۶۶ تا ۱۸۰', 'استدلال در ۱۱ صفحه', 'ص ۸۰، ۹۳ و ۱۳۰ · اول نتیجه را جدا کن. برای یافتن فرض پنهان، گزینه را نفی کن و ببین استدلال هنوز به نتیجه می‌رسد یا نه. برای تضعیف، دنبال توضیح جایگزین بگرد.'],
-  computer: ['۱۸۱ تا ۲۱۹', 'Excel در ۱۳ صفحه', 'ص ۱۸۳، ۲۰۱ و ۲۰۹ · فیلتر ردیف‌های نامنطبق را پنهان می‌کند. Transpose سطر و ستون را جابه‌جا می‌کند. در کپی فرمول، نشانی نسبی همراه مقصد تغییر می‌کند.'],
-  social: ['۲۲۰ تا ۲۷۰', 'قانون اساسی در ۱۵ صفحه', 'ص ۲۲۱ و ۲۶۵ · اصل ۲۸ را با کلیدواژهٔ انتخاب شغل و اصل ۱۷۷ را با ترکیب شورای بازنگری به یاد بیاور. در گزینه‌ها به تفاوت همهٔ اعضا و اعضای ثابت دقت کن.'],
-  religion: ['۲۷۱ تا ۳۴۰', 'آیه در ۵۱ صفحه', 'ص ۲۸۳، ۲۸۵ و ۳۰۱ · در سؤال پیام آیه، عبارت تعیین‌کننده را پیدا کن. «موقوتاً» به زمان معین اشاره دارد و «لیقیموا» هدف را نشان می‌دهد.'],
-  persian: ['۳۴۱ تا ۳۹۰', 'آرایه در ۱۵ صفحه', 'ص ۳۴۴، ۳۵۰ و ۳۵۵ · در تشبیه، دو طرف شباهت را مشخص کن. در متناقض‌نما، دو مفهوم ظاهراً ناسازگار در یک تصویر جمع می‌شوند. برای املا ص ۵۳۲ را با پاسخ ص ۵۴۳ مقایسه کن.'],
-  english: ['۳۹۱ تا ۴۴۱', 'enough در ۵ صفحه', 'ص ۴۰۰ تا ۴۰۱ و ۴۰۵ · enough بعد از صفت و پیش از اسم می‌آید. برای حالت فرضی در زمان حال، در بند if از گذشتهٔ ساده و در نتیجه از would و شکل پایهٔ فعل استفاده کن.']
-};
-
-const faragirItems = makeItems(`
-math|۸|میانگین مدت چهار ویزیت ۱۲ دقیقه است. با اضافه شدن یک ویزیت ۱۷ دقیقه‌ای، میانگین چند دقیقه است؟|۱۳|۱۴٫۵|۱۲٫۵|۱۵|مجموع قبلی ۴۸ دقیقه بود. مجموع تازه ۶۵ دقیقه را بر پنج تقسیم کن.
-math|۵۱|در جدول ۱۸۰ مراجعه، ۲۷ مورد در آخرین طبقه است. فراوانی تجمعی تا پایان طبقهٔ ماقبل آخر چقدر است؟|۱۵۳|۲۷|۱۶۳|۲۰۷|همهٔ طبقه‌ها به جز آخرین طبقه را می‌خواهیم. از ۱۸۰ عدد ۲۷ را کم کن.
-logic|۸۰|مدیر می‌گوید با افزودن یک باجه، صف پذیرش کوتاه می‌شود چون ظرفیت خدمت بیشتر می‌شود. کدام فرض لازم است؟|باجهٔ تازه عملاً امکان خدمت‌رسانی دارد|همهٔ بیماران اینترنت دارند|هر باجه یک رنگ دارد|تعداد بیماران حتماً نصف می‌شود|اگر باجه بدون متصدی و غیرفعال بماند، ظرفیت خدمت بالا نمی‌رود.
-logic|۹۳|بعد از نصب سامانه، صف کوتاه شد. کدام مشاهده نسبت دادن کاهش صف به سامانه را بیشتر تضعیف می‌کند؟|هم‌زمان نیمی از مراجعان به مرکز دیگری منتقل شدند|تابلوی نوبت‌دهی بزرگ‌تر شد|کارکنان سامانه را مفید دانستند|صف پیش از نصب طولانی بود|کاهش تقاضا می‌تواند به‌تنهایی کاهش صف را توضیح دهد.
-computer|۲۰۹|فرمول =B3+C3 در D3 را دو ردیف پایین‌تر کپی می‌کنیم. فرمول جدید کدام است؟|=B5+C5|=B3+C3|=D3+E3|=B4+C4|هر دو نشانی نسبی‌اند. تنها شمارهٔ ردیف‌ها دو واحد افزایش می‌یابد.
-computer|۲۰۱|برای تبدیل فهرست عمودی نام بخش‌ها به یک سطر هنگام چسباندن مقادیر کدام گزینه مناسب است؟|Transpose|Sort|Filter|Wrap Text|ترانهاده، سطرها و ستون‌ها را با هم عوض می‌کند.
-social|۲۶۵|ایجاد فرصت‌های برابر برای دستیابی به کار با کدام اصل قانون اساسی ارتباط مستقیم دارد؟|۲۸|۲۹|۳۰|۳۱|اصل ۲۸ به انتخاب و امکان اشتغال مربوط است. اصل ۲۹ دربارهٔ تأمین اجتماعی است.
-social|۲۲۱|طبق اصل ۱۷۷ کدام گروه با قید «ثابت» در ترکیب شورای بازنگری آمده است؟|اعضای مجمع تشخیص مصلحت نظام|اعضای شورای نگهبان|نمایندگان مجلس|دانشگاهیان|قید ثابت برای اعضای مجمع آمده است. اعضای شورای نگهبان به‌طور کلی ذکر می‌شوند.
-religion|۲۸۳|در آیهٔ ۱۰۳ نساء، کدام واژه بر تعیین زمان نماز دلالت دارد؟|موقوتاً|المؤمنین|الصلاة|کانت|موقوت به معنای دارای وقت مشخص است و قید زمانی را می‌رساند.
-religion|۳۰۱|در «ایاک نعبد» تأکید بر انحصار در کدام حوزه است؟|عبادت|آفرینش|روزی‌رسانی|قانون‌گذاری|فعل نعبد به پرستش اشاره می‌کند و مقدم شدن مفعول بر انحصار دلالت دارد.
-persian|۳۴۴|کدام ترکیب متناقض‌نماست؟|سکوت فریادگر|سکوت طولانی|صدای دور|فریاد بلند|به سکوت ویژگی فریاد زدن داده شده است. این دو در ظاهر با هم ناسازگارند.
-persian|۵۳۲ و ۵۴۳|برای معنای «پیامدها» در عبارت «... این تصمیم روشن شد» کدام املا درست است؟|تبعات|طبعات|تبآت|طبآت|تبعات به معنای عواقب است. طبعات به چاپ‌ها مربوط است.
-english|۴۰۱|The room is ___ for ten people.|large enough|enough large|largely enough|enough largely|پس از is صفت لازم است. enough پس از صفت large می‌آید.
-english|۴۰۵|If I had more time now, I ___ another chapter.|would read|will read|have read|am reading|فرض خلاف واقع در زمان حال با گذشتهٔ ساده در شرط و would در نتیجه ساخته می‌شود.
-math|۹|۶۰ درصد افراد آنلاین نوبت می‌گیرند. از این گروه ۸۰ درصد و از بقیه ۵۰ درصد مراجعه می‌کنند. احتمال مراجعهٔ یک فرد تصادفی چقدر است؟|۶۸٪|۶۵٪|۴۸٪|۸۰٪|از هر ۱۰۰ نفر، ۴۸ نفر از گروه آنلاین و ۲۰ نفر از گروه دیگر مراجعه می‌کنند.
-math|۸|ضریب تغییرات پنج مشاهده صفر و میانگین آن‌ها ۹ است. کوچک‌ترین مشاهده کدام است؟|۹|۰|۱٫۸|۴۵|با میانگین غیرصفر، ضریب تغییرات صفر یعنی انحراف معیار صفر است. همهٔ مقادیر برابر میانگین‌اند.
-logic|۱۳۰|«همهٔ حاضران قانع شدند، پس ادعا قطعاً درست است.» ایراد اصلی چیست؟|اقناع شنونده صحت دلیل را تضمین نمی‌کند|حتماً هیچ‌کس استدلال را نفهمیده است|هر توافقی نشانهٔ خطاست|فقط نظر اکثریت معتبر است|شنوندگان ممکن است دلیل ضعیفی را هم بپذیرند. باید خود شواهد را سنجید.
-logic|۱۳۳|گفته می‌شود تمام خطاها ناشی از تایپ دستی است. کدام یافته این ادعا را رد می‌کند؟|یک خطای انتقال کاملاً خودکار بدون دخالت تایپ|کاهش خطا پس از آموزش تایپ|وجود چند غلط املایی|افزایش سرعت ورود دستی|برای رد گزاره‌ای که همهٔ موارد را شامل می‌شود یک مثال نقض کافی است.
-computer|۱۸۳|با اعمال فیلتر روی ستون شهر، چه اتفاقی برای ردیف‌های خارج از معیار می‌افتد؟|موقتاً پنهان می‌شوند|حذف دائمی می‌شوند|به برگهٔ بعد می‌روند|رنگشان الزاماً تغییر می‌کند|با برداشتن فیلتر، ردیف‌های پنهان دوباره قابل مشاهده‌اند.
-computer|۵۲۸ و ۵۴۱|اگر A3 برابر ۷ باشد، حاصل =SUM(A3)+A3*2 چیست؟|۲۱|۲۸|۱۴|۹|مجموع تک‌سلولی ۷ است. ابتدا ضرب و سپس جمع انجام می‌شود.
-social|۲۲۱|طبق اصل ۱۷۷ چند نماینده از مجلس شورای اسلامی در شورای بازنگری حضور دارند؟|۱۰|۳|۵|۱۲|ده نمایندهٔ مجلس پیش‌بینی شده‌اند. عدد پنج به اعضای خبرگان رهبری مربوط است.
-social|۲۶۵|کدام مورد در اصل ۲۸ صریحاً از محدودیت‌های انتخاب شغل است؟|تعارض با حقوق دیگران|نداشتن سابقهٔ دولتی|تغییر محل سکونت|تفاوت شغل با حرفهٔ والدین|اصل ۲۸ به اسلام، مصالح عمومی و حقوق دیگران اشاره دارد.
-religion|۲۸۵|در آیهٔ ۳۷ ابراهیم، کدام عبارت مستقیماً هدف اسکان خانواده را بیان می‌کند؟|لیقیموا الصلاة|بواد غیر ذی زرع|عند بیتک المحرم|من ذریتی|لام در لیقیموا هدف را می‌رساند. دو عبارت مربوط به وادی و خانه، مکان را نشان می‌دهند.
-religion|۵۳۵ و ۵۴۴|تکرار ریشهٔ ذکر در آیهٔ ۲۱ غاشیه به کدام نقش پیامبر اشاره دارد؟|یادآوری و تذکر|تعیین روزی افراد|تحمیل ایمان|داوری نهایی قیامت|امر به تذکر و وصف مذکّر هر دو بر یادآوری تأکید دارند.
-persian|۳۵۵|در «خبر چون برق در شهر پیچید» وجه شبه چیست؟|سرعت انتشار|خبر|برق|چون|خبر مشبه، برق مشبه‌به و چون ادات تشبیه است. سرعت ویژگی مشترک آن‌هاست.
-persian|۵۳۲ و ۵۴۳|در جملهٔ «با فرارسیدن ...، زندگی پایان یافت» کدام واژه مناسب است؟|اجل|عجل|عاجل|تعجیل|اجل به پایان مهلت زندگی اشاره دارد. تعجیل به معنی شتاب کردن است.
-english|۴۰۱|The staff are fed up ___ repeated delays.|with|on|at|from|ترکیب ثابت fed up with به معنی به ستوه آمدن از چیزی است.
-english|۴۰۵|The nurse will ___ the patient to the next room.|accompany|accompanied|accompanies|accompanying|پس از will شکل پایهٔ فعل می‌آید. accompany یعنی همراهی کردن.
-`.trim().split('\n').map(line => {
-  const [subject, pages, ...fields] = line.split('|');
-  fields[fields.length - 1] += ' · تمرین تألیفی مرتبط با فراگیر ۱ تا ۹، ص ' + pages;
-  return [subject, ...fields].join('|');
-}).join('\n'), 'faragir-v1-');
-questions.push(...faragirItems);
-
-function faragirLesson(id) {
-  if (!faragirGuide[id]) return '';
-  const [pages, frequency, tip] = faragirGuide[id];
-  return `<section class="card"><span class="pill alt">فراگیر ۱ تا ۹ · ص ${pages}</span>
-    <h3>مرور و تمرین</h3><p>${tip}</p>
-    <small>در متن قابل جست‌وجوی این فصل، عبارت ${frequency} دیده شد. این عدد تعداد سؤال‌ها را نشان نمی‌دهد.</small>
-    <div class="actions"><button class="outline" data-faragir="${id}">۴ تست این فصل</button></div></section>`;
+function render(scroll=false) {
+  const {page,id,stage} = route();
+  const current = page==='lesson' ? 'map' : page==='result'?'exam':page;
+  document.body.classList.toggle('focus-mode',page==='lesson' && state.focus);
+  nav.innerHTML = catalog.map(([name,label])=>`<a href="#${name}" ${current===name?'aria-current="page"':''}>${label}</a>`).join('');
+  document.title = (topicIndex.get(id)?.title || pageNames[page])+' | مسیر قبولی';
+  main.innerHTML = ({home,plan:()=>planView(id),map:()=>mapView(id,stage),lesson:()=>lesson(topicIndex.get(id),stage),
+    review:()=>reviewView(id),exam:examView,result:resultView,coverage}[page])();
+  if (scroll) focusMain();
 }
 
-function faragirSection() {
-  const rows = Object.entries(faragirGuide).map(([id,[pages]]) =>
-    `<p><button class="outline small" data-taskopen="${id}">${getSub(id).name}</button> ص ${pages}</p>`).join('');
-  return `<section class="card" style="margin-bottom:16px">
-    <span class="pill alt">منبع تکمیلی عمومی</span><h2>فراگیر ۱ تا ۹</h2>
-    <p>نسخهٔ ۵۷۰ صفحه‌ای ای‌استخدام · دو سری مستقل با دو سؤال از هر درس. پاسخ‌های کتاب را تیم آموزشی ناشر تهیه کرده است. سؤال‌های این بخش تألیفی‌اند.</p>
-    <div class="actions"><button class="primary" data-faragir="first">سری اول · ۱۴ تست</button>
-    <button class="outline" data-faragir="second">سری دوم · ۱۴ تست</button></div>
-    <details><summary>هفت فصل و تمرین هر درس</summary>${rows}</details>
-    <details><summary>جای سؤال‌ها و پاسخ‌های دورهٔ نهم در فایل شخصی</summary>
-      <p>آموزش و پرورش، گروه پنجم · سؤال‌ها ۴۴۲ تا ۴۶۸، پاسخ‌ها ۴۶۹ تا ۴۸۶</p>
-      <p>آموزش و پرورش، گروه ششم · سؤال‌ها ۴۸۷ تا ۵۱۱، پاسخ‌ها ۵۱۲ تا ۵۲۵</p>
-      <p>دستگاه‌های اجرایی، گروه دوم · سؤال‌ها ۵۲۶ تا ۵۳۹، پاسخ‌ها ۵۴۰ تا ۵۴۶</p>
-      <p>از صفحهٔ ۵۴۷ مقررات اداری شروع می‌شود. این بخش در دفترچهٔ سرپایی عنوان مستقل ندارد. شناخت سازمان را از جزوهٔ رسمی آذر ۱۴۰۵ بخوان.</p>
-    </details></section>`;
+function openSettings() {
+  const previous = state.previous ? '<p class="muted">پیشرفت نسخهٔ قبلی در پشتیبان ثبت شده است. جواب‌های قابل تطبیق به مرور منتقل شدند و تکمیل مباحث جدید جداگانه ثبت می‌شود.</p>' : '';
+  settings.innerHTML = `<form id="preferences"><div class="section-head"><h2 id="settings-title">تنظیمات</h2>${btn('بستن','dialog-close','','quiet compact')}</div>
+    <label for="start-date">شروع برنامه · میلادی</label><input type="date" id="start-date" dir="ltr" required value="${esc(state.start)}">
+    <label for="target-date">تاریخ هدف · از کارت آزمون</label><input type="date" id="target-date" dir="ltr" required value="${esc(state.target)}">
+    <button class="button primary" type="submit">ذخیرهٔ تاریخ‌ها</button><p class="danger" id="settings-message" role="status"></p></form>
+    <div class="fold"><h3>پشتیبان پیشرفت این مرورگر</h3><div class="actions">${btn('خروجی پشتیبان','export')}${btn('وارد کردن پشتیبان','import')}</div><input hidden type="file" id="import-file" accept=".json,application/json">${previous}</div>
+    <div class="actions">${link('پوشش و منابع','coverage','quiet')}${btn('بازنشانی پیشرفت','reset','','danger quiet')}</div><small class="muted">${release}</small>`;
+  settings.showModal();
 }
 
-const fa=n=>Number(n).toLocaleString('fa-IR',{maximumFractionDigits:1});
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const key='masir-tamin-1405-v1';
-const initial=()=>({done:{},read:{},mastered:{},history:{},results:[],exam:'2027-01-13'});
-let state=initial();try{state={...state,...JSON.parse(localStorage.getItem(key)||'{}')}}catch(e){}
-const save=()=>{try{localStorage.setItem(key,JSON.stringify(state))}catch(e){alert('مرورگر اجازه ذخیره پیشرفت را نمی‌دهد. از خروجی پشتیبان استفاده کنید.')}};
-const $=s=>document.querySelector(s), getSub=id=>subjects.find(s=>s.id===id), byId=id=>questions.find(q=>q.id===id)||mockBank.find(q=>q.id===id);
-const navs=[['home','⌂','داشبورد'],['plan','▦','برنامه'],['lessons','▤','درس‌نامه'],['flash','◇','فلش‌کارت'],['exams','◉','آزمون'],['mistakes','↺','اشتباهات'],['sources','⚙','منابع']];
-let page='home',filter='all',lessonId=null,flashSubject='all',flashIndex=0,flashRevealed=false,flashDeck=[],quiz=null,quizSubject='all';
-const totalMinutes=plan.flat().reduce((a,t)=>a+t[1],0), doneMinutes=()=>plan.reduce((sum,day,i)=>sum+day.reduce((a,t,j)=>a+(state.done[i+'-'+j]?t[1]:0),0),0);
-const completedDays=()=>plan.filter((d,i)=>d.every((t,j)=>state.done[i+'-'+j])).length;
-const wrongIds=()=>Object.entries(state.history).filter(([id,h])=>h.last==='wrong').map(([id])=>id).filter(byId);
-function random(arr){let a=[...arr];for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
-function dateTehran(d){return new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).format(d)}
-function dayDiff(a,b){return Math.round((Date.parse(a+'T00:00:00Z')-Date.parse(b+'T00:00:00Z'))/86400000)}
-function today(){const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());return ['year','month','day'].map(x=>fmt.find(y=>y.type===x).value).join('-')}
-function currentDay(){return Math.max(0,Math.min(16,dayDiff(today(),'2026-12-27')))}
-const bar=(n,max=100)=>'<div class="bar"><div class="fill" style="width:'+Math.min(100,Math.max(0,n/max*100))+'%"></div></div>';
-const title=(t,p='')=>'<div class="page-head"><div><h1>'+t+'</h1><p>'+p+'</p></div></div>';
-const sourceTag=s=>'<span class="pill '+(refs[s]?.[2]==='رسمی'?'':'alt')+'">'+esc(refs[s]?.[2]||'تألیفی')+'</span>';
-function sourceLink(s){const r=refs[s];return r[1]?'<a href="'+r[1]+'" target="_blank" rel="noopener">'+esc(r[0])+'</a>':esc(r[0])}
-const taskName=id=>getSub(id)?.name||({mock:'آزمون جامع',review:'مرور اشتباهات و فلش‌کارت'}[id]);
-function nav(){for(let el of [$('#nav'),$('#mobileNav')])el.innerHTML=navs.map(([id,ic,n])=>'<button class="nav-item '+(page===id?'active':'')+'" data-nav="'+id+'"><span class="nav-icon">'+ic+'</span><span>'+n+'</span></button>').join('');$('#crumb').textContent=navs.find(n=>n[0]===page)?.[2]||'درس‌نامه'}
-function tasks(i){return plan[i].map(([id,min],j)=>'<div class="task '+(state.done[i+'-'+j]?'done':'')+'"><input class="check" type="checkbox" aria-label="تکمیل '+taskName(id)+'" data-task="'+i+'-'+j+'" '+(state.done[i+'-'+j]?'checked':'')+'><div><div class="task-name">'+taskName(id)+'</div><small>'+fa(min)+' دقیقه</small></div><button class="outline small" data-taskopen="'+id+'">مطالعه</button></div>').join('')}
-function home(){let i=currentDay(),left=Math.max(0,dayDiff(state.exam,today())),total=questions.filter(q=>state.history[q.id]).length;return '<section class="hero"><div><div class="date">برنامه ۱۷ روزه · شروع ۶ دی ۱۴۰۵</div><h1>هر روز یک قدم به قبولی.</h1><p>تمرکز روی درس‌های پرضریب، یادگیری فعال و مرور اشتباهات. امروز فقط روی کار بعدی تمرکز کن.</p><button class="light" data-nav="plan">شروع برنامه امروز</button></div><div class="hero-left"><div class="count"><strong>'+fa(left)+'</strong><p>روز تا آزمون<br><span class="date">تاریخ هدف قابل تغییر در تنظیمات</span></p></div></div></section><div class="stats">'+[
-['پیشرفت برنامه',fa(doneMinutes()/60)+' / ۶۳ ساعت',bar(doneMinutes(),totalMinutes)],
-['روزهای تکمیل‌شده',fa(completedDays())+' / ۱۷',bar(completedDays(),17)],
-['تست‌های تمرین‌شده',fa(total)+' / '+fa(questions.length),bar(total,questions.length)],
-['نیاز به مرور',fa(wrongIds().length)+' سؤال','<small>بر اساس آخرین پاسخ</small>']
-].map(([n,v,b])=>'<div class="stat"><small>'+n+'</small><div class="value">'+v+'</div>'+b+'</div>').join('')+'</div><div class="grid2"><section class="card"><div class="row section-title"><h2>کارهای امروز</h2><span class="pill">'+fa(i+6)+' دی · روز '+fa(i+1)+'</span></div>'+tasks(i)+'<div class="row" style="margin-top:14px"><small>هر کار را پس از انجام تیک بزن.</small><button class="outline small" data-nav="plan">کل برنامه</button></div></section><section class="card"><div class="row section-title"><h2>اولویت دروس تخصصی</h2><span class="pill">۷۰٪ آزمون</span></div>'+subjects.slice(0,5).sort((a,b)=>b.weight-a.weight).map(s=>'<div class="subject-line"><div>'+s.name+bar(s.weight,18)+'</div><b>'+fa(s.weight)+'٪</b></div>').join('')+'<button class="outline small" data-nav="lessons" style="margin-top:12px">همه ۱۳ درس</button></section></div><div class="grid2" style="margin-top:18px"><section class="card"><h2>از خودت آزمون بگیر</h2><p class="muted">تعیین سطح ۱۳ درس با نمره منفی و گزارش جداگانه هر درس.</p><button class="primary" data-start="diagnostic" style="margin-top:14px">آزمون تعیین سطح</button></section><section class="card"><h2>یادگیری فعال</h2><p class="muted">فلش‌کارت‌ها را مرور کن و پاسخ را قبل از دیدن توضیح به یاد بیاور.</p><button class="outline" data-nav="flash" style="margin-top:14px">مرور فلش‌کارت‌ها</button></section></div>'}
-const ebookPages = {
-  math:'۷ تا ۱۶۱؛ سؤال‌ها از ۸ و ۶۶، درس‌نامه از ۱۰۳',
-  logic:'۱۶۲ تا ۳۲۴؛ سؤال‌ها از ۱۶۳ و ۲۹۳، درس‌نامه از ۳۱۰',
-  computer:'۳۲۵ تا ۴۴۴؛ سؤال‌ها از ۳۲۶ و ۳۷۳، درس‌نامه از ۴۰۶',
-  social:'۴۴۵ تا ۵۶۰؛ سؤال‌ها از ۴۴۶ و ۴۹۵، درس‌نامه از ۵۳۳',
-  religion:'۵۶۱ تا ۷۵۳؛ بخش دوم سؤال‌ها از ۶۲۸، درس‌نامه از ۶۸۳',
-  persian:'۷۵۴ تا ۹۷۵؛ سؤال‌ها از ۷۵۵ و ۸۱۴، درس‌نامه از ۸۶۵',
-  english:'از ۹۷۶؛ سؤال‌ها از ۹۷۷ و ۱۰۲۲، درس‌نامه از ۱۰۴۳'
-};
-function ebookGuide(){
-  const rows=Object.entries(ebookPages).map(([id,pages])=>'<tr><td>'+getSub(id).name+'</td><td>'+pages+'</td></tr>').join('');
-  return '<section class="card" style="margin-bottom:16px"><span class="pill alt">منبع تکمیلی عمومی</span><h2>کتاب درس‌نامه و سؤالات ای‌استخدام</h2><p>شماره‌ها مربوط به نسخه شخصی ۱۰۸۷ صفحه‌ای کتاب هستند. این هفت درس مجموعاً ۲۵٪ آزمون کتبی را تشکیل می‌دهند. تاریخ ساخت فایل ۲۰۱۹ است؛ پاسخ‌های وابسته به تاریخ یا قوانین را با منبع روز تطبیق بده.</p><details><summary>فهرست صفحه‌های هفت درس</summary><div class="table-wrap"><table class="table"><thead><tr><th>درس</th><th>صفحه کتاب</th></tr></thead><tbody>'+rows+'</tbody></table></div></details><p>ناشر در کنار بعضی سؤال‌ها نام آزمون و سال را آورده است؛ از جمله فراگیر دوم ۱۳۹۴ در صفحه ۱۶۳ و بانک صادرات ۱۳۹۴ در صفحه ۲۹۳. پاسخ‌های تشریحی را تیم آموزشی ناشر نوشته است.</p></section>';
-}
-function ebookSession(){
-  return '<details class="card daily"><summary><b>تمرین عمومی با کتاب ای‌استخدام</b><span class="pill">۳۵ دقیقه</span></summary><p>این تمرین را در زمان عمومی‌های برنامه انجام بده. از نسخه شخصی کتاب، ۱۰ سؤال ریاضی از صفحه ۸، ۱۰ سؤال هوش از صفحه ۱۶۳ و ۵ سؤال فارسی از صفحه ۷۵۵ انتخاب کن. پاسخ تشریحی زیر سؤال را تا پایان بپوشان.</p><p>کنار هر پاسخ میزان اطمینانت را ثبت کن. در پایان، پاسخ‌های غلط و درست‌های حدسی را مرور کن و مبحثی را که بیشترین خطا داشته برای جلسه بعد انتخاب کن.</p><label><input type="checkbox" class="check" data-bookdone '+(state.bookDone?'checked':'')+'> تمرین و تحلیل پاسخ‌ها را انجام دادم</label></details>';
+function timerDisplay() {
+  if (timerDeadline) {
+    timerLeft = Math.max(0,Math.ceil((timerDeadline-Date.now())/1000));
+    if (!timerLeft) {
+      timerDeadline = 0;
+      say('بازهٔ تمرکز تمام شد. چند دقیقه استراحت کن.');
+    }
+  }
+  const clock = n(Math.floor(timerLeft/60)).padStart(2,'۰')+':'+n(timerLeft%60).padStart(2,'۰');
+  document.querySelector('#timer-button').textContent = timerDeadline ? clock : 'زمان‌سنج';
+  const output = timerDialog.querySelector('#clock');
+  if (output) {
+    output.textContent = clock;
+    timerDialog.querySelector('[data-action=timer-toggle]').textContent = timerDeadline?'مکث':'شروع';
+  }
 }
 
-function showPlan(){return title('برنامه ۱۷ روزه','۶ تا ۲۲ دی · ۶۳ ساعت مطالعه خالص')+ebookSession()+'<div class="card"><div class="row"><b>'+fa(doneMinutes()/60)+' ساعت از ۶۳ ساعت</b><span>'+fa(doneMinutes()/totalMinutes*100)+'٪</span></div>'+bar(doneMinutes(),totalMinutes)+'</div><div style="margin-top:16px">'+plan.map((d,i)=>'<details class="card daily" '+(i===currentDay()?'open':'')+'><summary><div><b>'+fa(i+6)+' دی</b> <span class="muted">روز '+fa(i+1)+'</span> '+(i===currentDay()?'<span class="pill">امروز</span>':'')+'</div><div><span class="muted">'+fa(d.filter((_,j)=>state.done[i+'-'+j]).length)+' از '+fa(d.length)+' کار</span> · '+fa(d.reduce((a,t)=>a+t[1],0)/60)+' ساعت</div></summary>'+tasks(i)+'</details>').join('')+'</div>'}
-function lessons(){if(lessonId){let s=getSub(lessonId);return '<div class="lesson"><button class="outline small" data-backlesson>بازگشت به درس‌ها</button><div class="page-head" style="margin-top:16px"><div><div class="horizontal">'+sourceTag(s.source)+'<span class="pill gray">ضریب رسمی '+fa(s.weight)+'٪</span></div><h1>'+s.name+'</h1><p>'+s.intro+'</p></div></div>'+faragirLesson(s.id)+readingCard(s.id)+(ebookPages[s.id]?'<section class="card"><h3>تمرین با کتاب ای‌استخدام</h3><p>صفحات '+ebookPages[s.id]+'</p></section>':'')+s.chunks.map(([t,p])=>'<section class="card"><h3>'+t+'</h3><p>'+p+'</p></section>').join('')+'<section class="card"><h3>مرور نکات کلیدی</h3>'+questions.filter(q=>q.subject===s.id).map(q=>'<details class="task"><summary>'+esc(q.q)+'</summary><b>'+esc(q.answer)+'</b><p>'+esc(q.why)+'</p></details>').join('')+'</section><div class="note">این درس‌نامه جمع‌بندی آموزشی است. '+sourceLink(s.source)+(s.id==='hit'?' · '+sourceLink('fhir'):'')+'؛ متن دفترچه فقط عنوان و وزن را مشخص کرده است.</div><div class="actions"><button class="primary" data-read="'+s.id+'">'+(state.read[s.id]?'خوانده شد ✓':'علامت‌گذاری مطالعه شد')+'</button><button class="outline" data-practice="'+s.id+'">تمرین این درس</button><button class="outline" data-flashsubject="'+s.id+'">فلش‌کارت</button></div></div>'}
-return title('درس‌نامه','خلاصه آموزشی، نکات کلیدی و دسترسی به منابع')+'<div class="filters">'+[['all','همه ۱۳ درس'],['special','تخصصی'],['general','عمومی']].map(([k,n])=>'<button class="filter '+(filter===k?'active':'')+'" data-filter="'+k+'">'+n+'</button>').join('')+'</div><div class="cards">'+subjects.filter((s,i)=>filter==='all'||(filter==='special'?i<5:i>=5)).map(s=>'<article class="card subject-card"><div class="row"><div class="subject-icon">'+s.icon+'</div><span class="pill">'+fa(s.weight)+'٪</span></div><h3>'+s.name+'</h3><small>'+fa(questions.filter(q=>q.subject===s.id).length)+' نکته و تست · '+(state.read[s.id]?'مطالعه شد ✓':'آماده مطالعه')+'</small>'+sourceTag(s.source)+'<button class="outline" data-lesson="'+s.id+'">باز کردن درس</button></article>').join('')+'</div>'}
-function subjectSelect(id,value){return '<select id="'+id+'"><option value="all" '+(value==='all'?'selected':'')+'>همه درس‌ها</option>'+subjects.map(s=>'<option value="'+s.id+'" '+(value===s.id?'selected':'')+'>'+s.name+'</option>').join('')+'</select>'}
-function makeDeck(){flashDeck=questions.filter(q=>flashSubject==='all'||q.subject===flashSubject).sort((a,b)=>Number(!!state.mastered[a.id])-Number(!!state.mastered[b.id]));flashIndex=0;flashRevealed=false}
-function flash(){if(!flashDeck.length)makeDeck();const q=flashDeck[flashIndex%flashDeck.length],m=flashDeck.filter(x=>state.mastered[x.id]).length;return title('فلش‌کارت','ابتدا پاسخ را به خاطر بیاور، سپس کارت را برگردان.')+'<div class="quiz"><div class="card"><label class="label" for="flashSelect">درس</label>'+subjectSelect('flashSelect',flashSubject)+'<div class="row" style="margin-top:12px"><small>'+fa(flashIndex+1)+' از '+fa(flashDeck.length)+'</small><span class="pill">'+fa(m)+' کارت مسلط</span></div>'+bar(m,flashDeck.length)+'</div><button class="flash" data-reveal style="width:100%;color:var(--ink)"><div><small>'+getSub(q.subject).name+' · '+(flashRevealed?'پاسخ':'روی کارت بزن تا پاسخ را ببینی')+'</small><br><strong>'+esc(flashRevealed?q.answer:q.q)+'</strong>'+(flashRevealed?'<p>'+esc(q.why)+'</p>':'')+'</div></button><div class="row"><button class="outline" data-flashprev>قبلی</button><button class="outline" data-flashnext>بعدی</button></div>'+(flashRevealed?'<div class="actions"><button class="outline" data-master="no">نیاز به مرور</button><button class="primary" data-master="yes">بلدم ✓</button></div>':'')+'</div>'}
-function pickWeighted(){return [...mockBank]}
-function startQuiz(mode,id='all',bank=questions){let pool=bank.filter(q=>id==='all'||q.subject===id),qs=mode==='diagnostic'?subjects.flatMap(s=>random(questions.filter(q=>q.subject===s.id)).slice(0,2)):mode==='mock'?pickWeighted():mode==='wrong'?random(wrongIds().map(byId)):random(pool).slice(0,Math.min(20,pool.length));if(!qs.length){alert('هنوز سؤالی برای مرور وجود ندارد.');return}quiz={mode,qs:random(qs).map(q=>({...q,options:random(q.options)})),at:0,answers:{},checked:{},finished:false,started:Date.now()};page='exams';render();scrollTop()}
-function result(){let grouped=subjects.map(s=>{let qs=quiz.qs.filter(q=>q.subject===s.id),c=qs.filter(q=>quiz.answers[q.id]===q.answer).length,w=qs.filter(q=>quiz.answers[q.id]&&quiz.answers[q.id]!==q.answer).length;return {s,n:qs.length,c,w,blank:qs.length-c-w,score:qs.length?(c-w/3)/qs.length*100:null}}).filter(x=>x.n);let c=grouped.reduce((a,x)=>a+x.c,0),w=grouped.reduce((a,x)=>a+x.w,0),n=quiz.qs.length,raw=(c-w/3)/n*100,weighted=grouped.length===13?grouped.reduce((a,x)=>a+x.score*x.s.weight/100,0):null;return {grouped,c,w,n,raw,weighted}}
-function finish(){if(quiz.finished)return;quiz.qs.forEach(q=>{const a=quiz.answers[q.id];if(a)state.history[q.id]={last:a===q.answer?'right':'wrong',answer:a,at:Date.now()}});quiz.finished=true;const r=result();state.results.unshift({mode:quiz.mode,date:new Date().toISOString(),score:r.weighted??r.raw,n:r.n});save();render();scrollTop()}
-function exams(){if(!quiz)return title('مرکز آزمون','تست تألیفی با نمره منفی یک‌سوم؛ مطابق قاعده دفترچه')+'<div class="grid2"><section class="card"><div class="pill">۲ سؤال از هر درس · ۲۶ سؤال</div><h2>آزمون تعیین سطح</h2><p class="muted">پیش از شروع برنامه، نقاط ضعف و قوت خود را مشخص کن.</p><button class="primary" data-start="diagnostic" style="margin-top:16px">شروع تعیین سطح</button></section><section class="card"><div class="pill">۲۶ سؤال اختصاصی · نمره با ضرایب رسمی</div><h2>آزمون جامع شبیه‌سازی</h2><p class="muted">این فرم شامل هر ۱۳ درس است. سؤال‌ها تا اولین آزمون جامع در تمرین و فلش‌کارت نمایش داده نمی‌شوند. دفعات بعد همین فرم با ترتیب تازه تکرار می‌شود.</p><button class="primary" data-start="mock" style="margin-top:16px">شروع آزمون جامع</button></section><section class="card"><h2>بانک تست موضوعی</h2><label class="label" for="quizSelect">انتخاب درس</label>'+subjectSelect('quizSelect',quizSubject)+'<div style="margin-top:14px"><button class="primary" data-start="practice">تمرین تصادفی (تا ۲۰ سؤال)</button></div></section><section class="card"><h2>سوابق آزمون</h2>'+(state.results.length?state.results.slice(0,5).map(r=>'<div class="task"><div>'+({diagnostic:'تعیین سطح',mock:'جامع',practice:'تمرین',wrong:'مرور'}[r.mode])+' <small>'+fa(r.n)+' سؤال</small></div><b>'+fa(r.score)+'٪</b></div>').join(''):'<p class="muted">هنوز آزمونی ثبت نشده است.</p>')+'</section></div><div class="note">نمره تمرینی = (درست − غلط÷۳) ÷ تعداد کل ×۱۰۰. نمرات واقعی ممکن است با تراز و ضوابط سازمان متفاوت باشند.</div>';
-if(quiz.finished){const r=result();return title('گزارش آزمون','پاسخ‌های اشتباه برای مرور ذخیره شدند.')+'<div class="quiz"><div class="card" style="text-align:center"><small>'+(r.weighted!==null?'نمره وزنی تمرینی':'نمره خام تمرینی')+'</small><div class="score">'+fa(r.weighted??r.raw)+'٪</div><div class="horizontal" style="justify-content:center"><span class="pill">'+fa(r.c)+' درست</span><span class="pill alt">'+fa(r.w)+' غلط</span><span class="pill gray">'+fa(r.n-r.c-r.w)+' بی‌پاسخ</span></div><small>نمره خام: '+fa(r.raw)+'٪ · بدون تراز رسمی</small></div><div class="card" style="margin-top:14px"><h2>عملکرد درس‌به‌درس</h2><div class="table-wrap"><table class="table"><thead><tr><th>درس</th><th>درست</th><th>غلط</th><th>بدون پاسخ</th><th>نمره</th></tr></thead><tbody>'+r.grouped.map(x=>'<tr><td>'+x.s.name+'</td><td>'+fa(x.c)+'</td><td>'+fa(x.w)+'</td><td>'+fa(x.blank)+'</td><td>'+fa(x.score)+'٪</td></tr>').join('')+'</tbody></table></div></div><div class="card" style="margin-top:14px"><h2>پاسخ‌نامه تشریحی</h2>'+quiz.qs.map(q=>'<details class="task"><summary>'+(!quiz.answers[q.id]?'○':quiz.answers[q.id]===q.answer?'✓':'×')+' '+esc(q.q)+'</summary><p>پاسخ شما: '+esc(quiz.answers[q.id]||'بی‌پاسخ')+'</p><b>پاسخ صحیح: '+esc(q.answer)+'</b><p>'+esc(q.why)+'</p><small>'+sourceLink(q.source)+'</small></details>').join('')+'</div><div class="actions"><button class="primary" data-nav="mistakes">مرور اشتباهات</button><button class="outline" data-newquiz>آزمون جدید</button></div></div>'}
-let q=quiz.qs[quiz.at],ans=quiz.answers[q.id],checked=quiz.checked[q.id],practice=['practice','wrong'].includes(quiz.mode);return '<div class="quiz"><div class="row"><button class="outline small" data-quit>خروج از آزمون</button><span class="pill">'+({diagnostic:'تعیین سطح',mock:'جامع',practice:'تمرین',wrong:'مرور اشتباهات'}[quiz.mode])+'</span></div><section class="card" style="margin-top:14px"><div class="row"><small>سؤال '+fa(quiz.at+1)+' از '+fa(quiz.qs.length)+'</small><small>'+fa(Object.keys(quiz.answers).length)+' پاسخ داده شده</small></div>'+bar(quiz.at+1,quiz.qs.length)+'<div class="horizontal" style="margin-top:18px"><span class="pill gray">'+getSub(q.subject).name+'</span>'+sourceTag(q.source)+'</div><h2 class="question">'+esc(q.q)+'</h2><div class="options">'+q.options.map((o,i)=>'<button class="option '+(ans===o?'selected ':'')+(checked?o===q.answer?'correct':ans===o?'wrong':'':'')+'" data-answer="'+i+'" '+(checked?'disabled':'')+'><span class="letter">'+fa(i+1)+'</span>'+esc(o)+'</button>').join('')+'</div>'+(checked?'<div class="feedback '+(ans!==q.answer?'bad':'')+'"><b>'+(ans===q.answer?'پاسخ درست!':'پاسخ صحیح: '+esc(q.answer))+'</b><p>'+esc(q.why)+'</p><small>'+sourceLink(q.source)+'</small></div>':'')+'<div class="quiz-nav"><button class="outline" data-prev '+(quiz.at===0?'disabled':'')+'>قبلی</button>'+(practice&&!checked&&ans?'<button class="primary" data-check>بررسی پاسخ</button>':'<button class="outline" data-skip '+(checked?'disabled':'')+'>بدون پاسخ</button>')+'<button class="primary" data-next>'+(quiz.at===quiz.qs.length-1?'پایان آزمون':'سؤال بعدی')+'</button></div></section><div class="actions"><button class="outline small" data-finish>تحویل آزمون و دریافت نتیجه</button></div></div>'}
-function mistakes(){const ids=wrongIds();return title('دفترچه اشتباهات','تمرکز روی سؤال‌هایی که در آخرین تلاش اشتباه پاسخ داده‌ای.')+(ids.length?'<div class="card"><div class="row"><h2>'+fa(ids.length)+' سؤال نیازمند مرور</h2><button class="primary" data-start="wrong">تمرین مجدد</button></div>'+ids.map(id=>{const q=byId(id);return '<details class="task"><summary>'+esc(q.q)+' <span class="pill gray">'+getSub(q.subject).name+'</span></summary><p>پاسخ قبلی: '+esc(state.history[id].answer)+'</p><b>صحیح: '+esc(q.answer)+'</b><p>'+esc(q.why)+'</p><small>'+sourceLink(q.source)+'</small></details>'}).join('')+'</div>':'<div class="card empty"><div class="big">✓</div><h2>هیچ اشتباه ثبت‌شده‌ای نیست</h2><p class="muted">آزمون بده تا سؤال‌های اشتباه اینجا ظاهر شوند.</p><button class="primary" data-nav="exams" style="margin-top:15px">رفتن به آزمون</button></div>')}
-function sources(){return title('منابع و تنظیمات','رسمی، مرجع تکمیلی و محتوای تمرینی را از هم جدا نگه دار.')+faragirSection()+readingGuide()+ebookGuide()+'<div class="card"><h2>منابع رسمی</h2><p class="muted">سرفصل و ضرایب: صفحات ۹ و ۲۱ دفترچه؛ قاعده نمره منفی: صفحه ۹. تاریخ هدف پیش‌فرض اولین روز بازه ۲۳ تا ۲۵ دی است.</p><div class="source-list" style="margin-top:12px">'+['booklet','org','guide'].map(s=>'<div class="task source-item"><span class="pill">رسمی</span><div><h3>'+sourceLink(s)+'</h3></div></div>').join('')+'</div></div><div class="card" style="margin-top:14px"><h2>آرشیو آزمون‌های گذشته</h2><p><a href="https://t.me/s/Iranestekhdam_ir/20211" target="_blank" rel="noopener">فروردین ۱۴۰۳ · سازمان تأمین اجتماعی · ایران استخدام</a></p><p>به گفته ناشر، بخش‌هایی از عمومی و تخصصی کارشناس امور بیمه‌ای را داوطلبان ارسال کرده‌اند. برای تمرین عمومی استفاده کن. اصالت دفترچه تخصصی سرپایی و کلید رسمی آن احراز نشده است.</p><p><a href="https://irantahsil.org/wp-content/uploads/2022/09/Social-Security-Organization-employment-test-registration-book-1401.pdf#page=16" target="_blank" rel="noopener">۱۴۰۱ · سازمان تأمین اجتماعی · دفترچه راهنما، کارشناس پذیرش و اطلاعات</a></p><p>برای مقایسه سرفصل‌ها؛ این فایل راهنمای ثبت‌نام است. آگهی‌های «شرکت کار و تأمین» به استخدام کارفرمای دیگری مربوط می‌شوند. سؤال‌های داخل برنامه تألیفی‌اند.</p></div><div class="card" style="margin-top:14px"><h2>مراجع تخصصی پیشنهادی</h2><p class="muted">این منابع معتبر آموزشی‌اند، اما به عنوان کتاب رسمی آزمون اعلام نشده‌اند. برای مطالب حقوقی متن کامل قانون و اصلاحات را بررسی کن.</p>'+['who','med','onc','fhir','law'].map(s=>'<div class="task source-item"><span class="pill alt">تکمیلی</span><div><h3>'+sourceLink(s)+'</h3><small>'+({who:'مدارک پزشکی و بایگانی',med:'ریشه، پیشوند و پسوندهای پزشکی',onc:'پرونده و سامانه‌های اطلاعات سلامت',fhir:'استاندارد تبادل اطلاعات سلامت',law:'متن قانون؛ بازنشر غیررسمی'}[s])+'</small></div></div>').join('')+'<div class="note">تمام تست‌ها و فلش‌کارت‌ها تألیفی هستند. مطالب عمومی و بعضی نکات تخصصی (مانند DICOM و امنیت) مرور پیشنهادی‌اند؛ همه نکات یا مواد قانونی در این نسخه پوشش کامل ندارند.</div></div><div class="card" style="margin-top:14px"><h2>تاریخ آزمون و پیشرفت</h2><label for="examDate" class="label">تاریخ آزمون (میلادی؛ بعد از دریافت کارت تنظیم کن)</label><div class="date-control"><input type="date" id="examDate" value="'+esc(state.exam)+'"><button class="outline" data-setdate>ذخیره تاریخ</button></div><p class="muted" style="margin-top:15px">پیشرفت در حافظه همین مرورگر ذخیره می‌شود؛ برای انتقال به دستگاه دیگر خروجی پشتیبان بگیر.</p><div class="actions"><button class="outline" data-export>خروجی پشتیبان</button><button class="outline" data-import>ورود پشتیبان</button><input id="importFile" type="file" accept=".json,application/json" hidden><button class="danger" data-reset>پاک کردن پیشرفت</button></div></div>'}
-function scrollTop(){window.scrollTo({top:0,behavior:'instant'})}
-function render(){nav();$('#app').innerHTML=({home,plan:showPlan,lessons,flash,exams,mistakes,sources}[page]||home)()}
-function go(p){if(page==='exams'&&quiz&&!quiz.finished&&p!=='exams'&&!confirm('آزمون در جریان است. خروج، پاسخ‌های ثبت‌نشده را از بین می‌برد. ادامه می‌دهی؟'))return;if(page==='exams'&&p!=='exams')quiz=null;page=p;if(p==='lessons')lessonId=null;render();scrollTop()}
-document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;let d=b.dataset;
-if(d.nav)return go(d.nav);
-if(d.filter){filter=d.filter;render()}
-if(d.lesson){lessonId=d.lesson;render();scrollTop()}
-if('backlesson'in d){lessonId=null;render();scrollTop()}
-if(d.read){state.read[d.read]=true;save();render()}
-if(d.taskopen){if(d.taskopen==='review')go('mistakes');else if(d.taskopen==='mock')startQuiz('mock');else{page='lessons';lessonId=d.taskopen;render();scrollTop()}}
-if (d.faragir) {
-  let selected;
-  if (d.faragir === 'first') selected = faragirItems.slice(0, 14);
-  else if (d.faragir === 'second') selected = faragirItems.slice(14);
-  else selected = faragirItems.filter(item => item.subject === d.faragir);
-  startQuiz('practice', 'all', selected);
+function openTimer() {
+  timerDialog.innerHTML = `<div class="section-head"><h2 id="timer-title">زمان‌سنج تمرکز</h2>${btn('بستن','dialog-close','','quiet compact')}</div>
+  <p>یک بازه انتخاب کن و فقط همین مبحث را جلو ببر.</p><div id="clock" class="clock" dir="ltr"></div>
+  <div class="actions timer-lengths">${[5,15,25].map(minutes=>btn(n(minutes)+' دقیقه','timer-length',minutes,timerLength===minutes*60?'primary':'subtle')).join('')}</div>
+  <div class="actions">${btn('شروع','timer-toggle','','primary')}${btn('بازنشانی','timer-reset')}</div>`;
+  timerDisplay();
+  if (!timerDialog.open) timerDialog.showModal();
 }
-if(d.reading) {
-  const selected = reviewItems.filter(item => {
-    const specialist = subjects.slice(0,5).some(s => s.id === item.subject);
-    if (d.reading === 'special') return specialist;
-    if (d.reading === 'public') return !specialist;
-    return item.subject === d.reading;
-  });
-  startQuiz('practice', 'all', selected);
+
+function focusQuestion() {
+  main.querySelector('.question h2')?.focus({preventScroll:true});
 }
-if(d.practice)startQuiz('practice',d.practice);
-if(d.flashsubject){flashSubject=d.flashsubject;makeDeck();go('flash')}
-if('reveal'in d){flashRevealed=!flashRevealed;render()}
-if('flashnext'in d){flashIndex=(flashIndex+1)%flashDeck.length;flashRevealed=false;render()}
-if('flashprev'in d){flashIndex=(flashIndex-1+flashDeck.length)%flashDeck.length;flashRevealed=false;render()}
-if(d.master){state.mastered[flashDeck[flashIndex].id]=d.master==='yes';save();flashIndex=(flashIndex+1)%flashDeck.length;flashRevealed=false;render()}
-if(d.start)startQuiz(d.start,d.start==='practice'?quizSubject:'all');
-if('answer'in d){let q=quiz.qs[quiz.at];if(!quiz.checked[q.id])quiz.answers[q.id]=q.options[Number(d.answer)];render()}
-if('check'in d){quiz.checked[quiz.qs[quiz.at].id]=true;render()}
-if('prev'in d){quiz.at=Math.max(0,quiz.at-1);render()}
-if('skip'in d){const q=quiz.qs[quiz.at];if(!quiz.checked[q.id])delete quiz.answers[q.id];if(quiz.at===quiz.qs.length-1)finish();else{quiz.at++;render()}}
-if('next'in d){if(quiz.at===quiz.qs.length-1)finish();else{quiz.at++;render()}}
-if('finish'in d&&confirm('آزمون تحویل داده شود؟'))finish();
-if('newquiz'in d){quiz=null;render();scrollTop()}
-if('quit'in d&&confirm('از این آزمون خارج شوی؟ پاسخ‌ها ذخیره نمی‌شوند.')){quiz=null;render()}
-if('setdate'in d){let v=$('#examDate').value;if(v){state.exam=v;save();alert('تاریخ ذخیره شد.')} }
-if('export'in d){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(state)],{type:'application/json'}));a.download='masir-tamin-progress.json';a.click();URL.revokeObjectURL(a.href)}
-if('import'in d)$('#importFile').click();
-if('reset'in d&&confirm('تمام پیشرفت این مرورگر پاک شود؟')){state=initial();save();render()}
+
+function dispatch(action,value) {
+  const {page,id,stage} = route();
+  const t = topicIndex.get(id);
+  const exam = state.exam;
+  if (action==='visual' && t && visualCases[t.id]) {
+    visualIndex=Number(value);
+    const widget=document.querySelector('#interactive-visual');
+    widget.querySelectorAll('button').forEach(button=>{
+      const active=Number(button.dataset.value)===visualIndex;
+      button.setAttribute('aria-pressed',String(active));
+      button.classList.toggle('primary',active);
+      button.classList.toggle('subtle',!active);
+    });
+    widget.querySelector('[role=status]').innerHTML=visualResult(visualCases[t.id],t.id);
+    return;
+  }
+  if (action==='timer') return openTimer();
+  if (action==='settings') return openSettings();
+  if (action==='timer-length') {
+    timerLeft = timerLength = Number(value)*60;
+    timerDeadline = 0;
+    openTimer();
+    timerDialog.querySelector('[data-action=timer-length][data-value="'+value+'"]')?.focus();
+    return;
+  }
+  if (action==='timer-toggle') {
+    if (timerDeadline) timerDeadline=0;
+    else {
+      if (!timerLeft) timerLeft=timerLength;
+      timerDeadline=Date.now()+timerLeft*1000;
+    }
+    return timerDisplay();
+  }
+  if (action==='timer-reset') {
+    timerDeadline=0;
+    timerLeft=timerLength;
+    return timerDisplay();
+  }
+  if (action==='focus') {
+    persist();
+    state.focus=!state.focus;
+  }
+  if (action==='practice-choice' && t && stage==='practice') {
+    const q = t.questions[state.progress[t.id]||0];
+    const option = Number(value);
+    if (!q || option<0 || option>=q.options.length || lessonAttempt?.qid===q.id) return;
+    lessonAttempt={qid:q.id,option};
+    render();
+    main.querySelector('.explanation')?.focus();
+    return;
+  }
+  if (action==='practice-next' && t && lessonAttempt) {
+    const at = state.progress[t.id]||0;
+    const q = t.questions[at];
+    if (q?.id!==lessonAttempt.qid) return;
+    logRecall(state,q.id,value);
+    state.progress[t.id]=at+1;
+    lessonAttempt=null;
+  }
+  if (action==='restart-topic' && t) {
+    state.progress[t.id]=0;
+    lessonAttempt=null;
+  }
+  if (action==='complete' && t) {
+    state.studied[t.id]=true;
+    say('مبحث تکمیل شد.');
+  }
+  if (action==='review-reveal') {
+    reviewShown=true;
+    render();
+    main.querySelector('[data-action=review-rate]')?.focus();
+    return;
+  }
+  if (action==='review-reset') reviewSeen=new Set();
+  if (action==='review-skip' || action==='review-rate') {
+    const [qid,mark] = value.split('|');
+    if (mark) logRecall(state,qid,mark);
+    reviewSeen.add(qid);
+    reviewShown=false;
+  }
+  if (action==='exam-start' && !state.exam) state.exam=makeExam(value);
+  if (exam) {
+    const qid=exam.ids[exam.index];
+    if (action==='exam-choice') {
+      exam.answers[qid]=exam.choices[qid][Number(value)];
+      save();
+      render();
+      main.querySelector('[data-action=exam-choice][data-value="'+value+'"]')?.focus();
+      return;
+    }
+    if (action==='exam-go') exam.index=Number(value);
+    if (action==='exam-clear') delete exam.answers[qid];
+    if (action==='exam-finish') {
+      const result = score(exam);
+      if (result.blank && !confirm(n(result.blank)+' سؤال بی‌پاسخ است. آزمون تحویل داده شود؟')) return;
+      for (const questionId of exam.ids) {
+        const answer=exam.answers[questionId];
+        if (answer) logRecall(state,questionId,questionIndex.get(questionId).answer===answer?'ok':'wrong');
+      }
+      state.lastExam=exam;
+      state.results.unshift({at:Date.now(),mode:exam.mode,...result});
+      state.results=state.results.slice(0,12);
+      state.exam=null;
+      save();
+      return go('result');
+    }
+  }
+  if (action==='export') {
+    const anchor=document.createElement('a');
+    anchor.download='masir-tamin-progress.json';
+    anchor.href=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));
+    anchor.click();
+    setTimeout(()=>URL.revokeObjectURL(anchor.href),1000);
+    return;
+  }
+  if (action==='import') return settings.querySelector('#import-file').click();
+  if (action==='reset') {
+    if (!confirm('پیشرفت، یادداشت‌ها و نتایج این مرورگر پاک شوند؟')) return;
+    state=emptyState();
+    settings.close();
+    go('home');
+  }
+  save();
+  render();
+  if (['practice-next','restart-topic','exam-go','exam-start','review-rate','review-skip'].includes(action)) {
+    if (main.querySelector('.question h2')) focusQuestion();
+    else focusMain();
+  } else if (action==='focus') main.querySelector('[data-action=focus]')?.focus();
+  else if (page==='plan') main.querySelector('[data-day]')?.focus();
+}
+
+document.addEventListener('click', event=>{
+  const button=event.target.closest('button[data-action]');
+  if (button) {
+    event.preventDefault();
+    if (button.dataset.action==='dialog-close') return button.closest('dialog').close();
+    dispatch(button.dataset.action,button.dataset.value);
+  } else if (event.target.closest('a.skip')) {
+    event.preventDefault();
+    main.focus();
+  } else if (event.target.closest('#settings-dialog a')) settings.close();
 });
-document.addEventListener('change',async e=>{let t=e.target;if(t.hasAttribute('data-bookdone')){state.bookDone=t.checked;save()}if(t.dataset.task){state.done[t.dataset.task]=t.checked;save();const opened=[...document.querySelectorAll('.daily')].map(x=>x.open);render();document.querySelectorAll('.daily').forEach((x,i)=>x.open=opened[i]);}if(t.id==='flashSelect'){flashSubject=t.value;makeDeck();render()}if(t.id==='quizSelect')quizSubject=t.value;if(t.id==='importFile'&&t.files[0]){try{let x=JSON.parse(await t.files[0].text());if(!x||!x.done||!x.read||!x.history||!Array.isArray(x.results)||!/^\d{4}-\d{2}-\d{2}$/.test(x.exam))throw Error();if(confirm('پیشرفت فعلی با فایل جایگزین شود؟')){state={...initial(),...x};save();render()}}catch(e){alert('فایل پشتیبان نامعتبر است.')}}});
-let remain=25*60,running=false,deadline=0;function tick(){if(running){remain=Math.max(0,Math.ceil((deadline-Date.now())/1000));if(!remain){running=false;$('#timerToggle').textContent='شروع';alert('جلسه تمرکز تمام شد. چند دقیقه استراحت کن.')}}$('#clock').textContent=fa(Math.floor(remain/60)).padStart(2,'۰')+':'+fa(remain%60).padStart(2,'۰')}
-$('#focusBtn').onclick=()=>$('#focusDialog').showModal();$('#closeFocus').onclick=()=>$('#focusDialog').close();$('#timerToggle').onclick=()=>{running=!running;if(running){if(!remain)remain=1500;deadline=Date.now()+remain*1000}$('#timerToggle').textContent=running?'توقف':'شروع';tick()};$('#timerReset').onclick=()=>{running=false;remain=1500;$('#timerToggle').textContent='شروع';tick()};setInterval(tick,250);
+document.addEventListener('input',event=>{
+  if (event.target.matches('[data-note]')) persist(event.target);
+  if (event.target.id==='search') {
+    search=event.target.value;
+    document.querySelector('#search-results').innerHTML=searchResult();
+  }
+});
+document.addEventListener('change',async event=>{
+  const input=event.target;
+  if (input.matches('[data-day]')) {
+    state.checks[input.dataset.day]=input.checked;
+    save();
+    render();
+    main.querySelector('[data-day]')?.focus();
+  }
+  if (input.id==='import-file' && input.files[0]) {
+    const file=input.files[0];
+    try {
+      if (file.size>2e6) throw new Error('Large backup');
+      const restored=migrate(JSON.parse(await file.text()));
+      if (confirm('پیشرفت این مرورگر با اطلاعات فایل جایگزین شود؟')) {
+        state=restored;
+        lessonAttempt=null;
+        save();
+        settings.close();
+        go('home');
+      }
+    } catch {
+      settings.querySelector('#settings-message').textContent='پشتیبان معتبر نیست یا از این برنامه ساخته نشده است.';
+    }
+    input.value='';
+  }
+});
+document.addEventListener('submit',event=>{
+  if (event.target.id!=='preferences') return;
+  event.preventDefault();
+  const start=document.querySelector('#start-date').value;
+  const target=document.querySelector('#target-date').value;
+  if (!isDate(start) || !isDate(target) || offsetDays(target,start)<0) {
+    settings.querySelector('#settings-message').textContent='تاریخ هدف باید در روز شروع یا بعد از آن باشد.';
+    return;
+  }
+  state.start=start;
+  state.target=target;
+  save();
+  settings.close();
+  render();
+  say('تاریخ‌ها ذخیره شدند.');
+});
+window.addEventListener('hashchange',()=>{
+  lessonAttempt=null;
+  visualIndex=0;
+  reviewShown=false;
+  reviewSeen=new Set();
+  render(true);
+});
+window.setInterval(timerDisplay,1000);
 render();
