@@ -1,3 +1,4 @@
+import {mountSourcePractice} from './study/source-practice.js?v=studio4';
 import {subjects,topics} from './study/curriculum.js?v=studio3';
 import {sources,scopeNotes,plan,maps,release} from './study/guide.js?v=studio3';
 import {subjectIndex,topicIndex,bank,questionIndex,minutesTotal,storageKey,emptyState,isDate,migrate,loadState,dateInTehran,offsetDays,planDay,drillChoices,logRecall,reviewQueue,makeExam,score} from './study/model.js?v=studio3';
@@ -13,7 +14,7 @@ const digits = new Intl.NumberFormat('fa-IR',{maximumFractionDigits:1,useGroupin
 const dateLong = new Intl.DateTimeFormat('fa-IR-u-ca-persian',{day:'numeric',month:'long',timeZone:'Asia/Tehran'});
 const n = number => digits.format(number);
 const esc = value => String(value ?? '').replace(/[&<>"']/g,char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const catalog = [['home','امروز'],['plan','برنامه'],['map','نقشه و درس‌ها'],['review','مرور'],['exam','آزمون']];
+const catalog = [['home','امروز'],['plan','برنامه'],['map','نقشه و درس‌ها'],['books','تمرین کتاب'],['review','مرور'],['exam','آزمون']];
 const pageNames = Object.fromEntries([...catalog,['lesson','درس'],['coverage','پوشش و منابع'],['result','نتیجه آزمون']]);
 let state;
 let messageHandle;
@@ -105,6 +106,7 @@ function home() {
       ${dayTopics(day)}
     </section>
     <div class="home-side">
+      <section class="panel"><h2>سؤال‌های کتاب</h2><p>تمرین از دو PDF عمومی، با نمایش پاسخ پس از حل و مرور غلط‌ها.</p>${link('تمرین از کتاب','books','primary')}</section>
       <section class="panel"><h2>مرورهای آماده</h2>
       <p>${due?n(due)+' کارت آمادهٔ بازیابی از حافظه است.':'هنوز کارتی به موعد مرور نرسیده است.'}</p>
       ${link('صف مرور','review','subtle')}</section>
@@ -308,7 +310,8 @@ function searchResult() {
 function mapView(id,sub) {
   if (id==='subject' && subjectIndex.has(sub)) {
     const s = subjectIndex.get(sub);
-    return `<a class="text-link" href="#map">← نقشه و همهٔ درس‌ها</a>${pageHead(esc(s.name),'سهم در آزمون کتبی '+n(s.weight)+'٪')}
+    const bookPractice = s.group==='general' && sub!=='org' ? '<div class="actions">'+link('حل سؤال‌های کتاب این درس','books/'+sub,'primary')+'</div>' : '';
+    return `<a class="text-link" href="#map">← نقشه و همهٔ درس‌ها</a>${pageHead(esc(s.name),'سهم در آزمون کتبی '+n(s.weight)+'٪')}${bookPractice}
       <section class="panel"><ul class="topic-list">${topics.filter(t=>t.subject===sub).map((t,index)=>'<li><a href="#'+lessonLink(t,practiceStage(t))+'"><span class="state-dot '+(studyDone(t.id)?'completed':'')+'">'+(studyDone(t.id)?'✓':n(index+1))+'</span><span>'+esc(t.title)+'</span><small>'+n(t.minutes)+' دقیقه</small><span class="arrow" aria-hidden="true">←</span></a></li>').join('')}</ul></section>
       <section class="panel subject-scope"><h2>دامنهٔ مطالعه</h2><p>${esc(scopeNotes[sub])}</p></section>`;
   }
@@ -410,7 +413,9 @@ function render(scroll=false) {
   nav.innerHTML = catalog.map(([name,label])=>`<a href="#${name}" ${current===name?'aria-current="page"':''}>${label}</a>`).join('');
   document.title = (topicIndex.get(id)?.title || pageNames[page])+' | مسیر قبولی';
   main.innerHTML = ({home,plan:()=>planView(id),map:()=>mapView(id,stage),lesson:()=>lesson(topicIndex.get(id),stage),
-    review:()=>reviewView(id),exam:examView,result:resultView,coverage}[page])();
+    review:()=>reviewView(id),exam:examView,result:resultView,coverage,
+    books:()=>pageHead('تمرین از کتاب‌های ارسالی','سؤال را از روی نسخهٔ اصلی حل کن، پاسخ کتاب را ببین و نتیجه را ثبت کن.')+'<div id="source-practice"></div>'}[page])();
+  if (page==='books') mountSourcePractice(main.querySelector('#source-practice'),id);
   if (scroll) focusMain();
 }
 

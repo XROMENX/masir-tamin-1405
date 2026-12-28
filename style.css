@@ -219,3 +219,10 @@ dialog label { display:block; font-size: .9rem; color: var(--muted); }
 .study-grid .axis-column { border-right: 3px dashed currentColor; }
 .study-grid .axis-row { border-bottom: 3px dashed currentColor; }
 .study-grid figcaption { margin-top: .5rem; font-size: .9rem; }
+
+.source-filters { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:.75rem; }
+.source-filters label, .source-upload { display:grid; gap:.3rem; }
+.source-filters select, .source-upload input { width:100%; min-width:0; font:inherit; }
+.source-upload { margin-top:1rem; }
+.source-canvas { margin-block:.75rem; }
+.source-canvas canvas { display:block; width:100%; max-width:860px; height:auto; margin:0 auto .4rem; border:1px solid #d5dacd; border-radius:.35rem; background:#fff; }
