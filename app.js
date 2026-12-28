@@ -1,8 +1,8 @@
-import {subjects,topics} from './study/curriculum.js?v=studio2';
-import {sources,scopeNotes,plan,maps,release} from './study/guide.js?v=studio2';
-import {subjectIndex,topicIndex,bank,questionIndex,minutesTotal,storageKey,emptyState,isDate,migrate,loadState,dateInTehran,offsetDays,planDay,drillChoices,logRecall,reviewQueue,makeExam,score} from './study/model.js?v=studio2';
+import {subjects,topics} from './study/curriculum.js?v=studio3';
+import {sources,scopeNotes,plan,maps,release} from './study/guide.js?v=studio3';
+import {subjectIndex,topicIndex,bank,questionIndex,minutesTotal,storageKey,emptyState,isDate,migrate,loadState,dateInTehran,offsetDays,planDay,drillChoices,logRecall,reviewQueue,makeExam,score} from './study/model.js?v=studio3';
 
-import {branches,comparisons,visualCases} from './study/visuals.js?v=studio2';
+import {branches,comparisons,visualCases} from './study/visuals.js?v=studio3';
 
 const main = document.querySelector('main');
 const nav = document.querySelector('#nav');
@@ -86,14 +86,14 @@ function home() {
   const done = count(topics,t=>studyDone(t.id));
   const until = offsetDays(state.target,dateInTehran());
   const examDay = planIds(day).includes('#exam');
-  const next = topic ? link(practiceStage(topic) ? 'ادامهٔ تمرین' : 'شروع مطالعهٔ مبحث',lessonLink(topic,practiceStage(topic)),'primary')
+  const next = topic ? link(practiceStage(topic) ? 'ادامهٔ تمرین' : 'شروع با سؤال',lessonLink(topic,'practice'),'primary')
     : examDay && !state.lastExam ? link('شروع آزمون جامع','exam','primary')
     : due ? link('شروع مرور','review','primary') : link('باز کردن برنامهٔ امروز','plan/'+day,'primary');
   return `<section class="hero">
     <div><p class="eyebrow">روز ${n(day+1)} از ۱۷ · ${dateFor(day)}${until>0?' · '+n(until)+' روز تا تاریخ هدف':''}</p>
       <h1>${topic?esc(topic.title):examDay&&!state.lastExam?'وقت آزمون جامع':'برنامهٔ امروز'}</h1>
       <p>${topic?esc(topic.goal)+' · حدود '+n(topic.minutes)+' دقیقه':esc(plan[day][1])}</p>
-      <div class="actions">${next}${link('برنامهٔ امروز','plan/'+day,'quiet')}</div>
+      <div class="actions">${next}${topic ? link('درس‌نامه',lessonLink(topic),'quiet') : ''}${link('برنامهٔ امروز','plan/'+day,'quiet')}</div>
     </div>
     <div class="hero-meter">
       <strong>${n(done)}<small> / ${n(topics.length)}</small></strong>
@@ -117,7 +117,7 @@ function dayTopics(day) {
   return '<ul class="topic-list">'+planIds(day).map(id=>{
     const t = topicIndex.get(id);
     if (!t) return '<li><a href="#'+id.slice(1)+'"><span>'+ (id === '#exam'?'آزمون جامع':'مرور و تحلیل پاسخ‌ها') +'</span><span class="arrow" aria-hidden="true">←</span></a></li>';
-    return '<li><a href="#'+lessonLink(t,practiceStage(t))+'"><span class="state-dot '+(studyDone(id)?'completed':'')+'" aria-hidden="true">'+(studyDone(id)?'✓':'')+'</span><span>'+esc(t.title)+'</span><small>'+(studyDone(id)?'انجام شد':n(t.minutes)+' دقیقه')+'</small><span class="arrow" aria-hidden="true">←</span></a></li>';
+    return '<li><a href="#'+lessonLink(t,studyDone(t.id) ? '' : 'practice')+'"><span class="state-dot '+(studyDone(id)?'completed':'')+'" aria-hidden="true">'+(studyDone(id)?'✓':'')+'</span><span>'+esc(t.title)+'</span><small>'+(studyDone(id)?'انجام شد':n(t.minutes)+' دقیقه')+'</small><span class="arrow" aria-hidden="true">←</span></a></li>';
   }).join('')+'</ul>';
 }
 
@@ -225,6 +225,13 @@ function commonLessonTitle(t) {
   }
 }
 
+function questionReference(question, topic) {
+  const [title,, url] = sources[topic.source];
+  const citation = esc(question.reference || topic.locator);
+  const name = url ? '<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(title)+'</a>' : esc(title);
+  return `<p class="muted"><small>برای مرور · ${name} · ${citation}</small></p>`;
+}
+
 function questionGrid(question) {
   const grid = question.grid;
   if (!grid) return '';
@@ -268,7 +275,7 @@ function drill(t,next) {
       return '<button class="choice'+cls+'" data-action="practice-choice" data-value="'+i+'"'+(checked?' disabled':'')+'><span class="choice-number">'+n(i+1)+'</span><span>'+esc(option)+'</span></button>';
     }).join('')}</div>
     ${checked?`<div class="explanation" tabindex="-1">
-      <h3>${right?'درست است':'پاسخ درست: '+esc(q.answer)}</h3><p>${esc(q.why)}</p>
+      <h3>${right?'درست است':'پاسخ درست: '+esc(q.answer)}</h3><p>${esc(q.why)}</p>${questionReference(q,t)}
       <p class="muted">${right?'چقدر به پاسخت مطمئن بودی؟':'این سؤال برای مرور دوباره زمان‌بندی می‌شود.'}</p>
       <div class="actions">${right?btn('مطمئن بودم','practice-next','ok','primary')+btn('حدس زدم','practice-next','guess'):btn('سؤال بعد','practice-next','wrong','primary')}</div>
     </div>`:''}
@@ -330,7 +337,7 @@ function reviewView(mode) {
   const t = topicIndex.get(q.topic);
   return heading+tabs+`<article class="panel question"><div class="section-head"><span class="eyebrow">${esc(t.title)}</span><span>${n(remaining.length)} کارت در این دور</span></div>
     <h2 tabindex="-1">${esc(q.q)}</h2>${questionGrid(q)}
-    ${reviewShown?`<div class="explanation"><h3>${esc(q.answer)}</h3><p>${esc(q.why)}</p></div><div class="actions">${btn('یادم بود','review-rate',q.id+'|ok','primary')}${btn('دوباره مرور کنم','review-rate',q.id+'|again')}${link('برگشت به درس',lessonLink(t),'quiet')}</div>`
+    ${reviewShown?`<div class="explanation"><h3>${esc(q.answer)}</h3><p>${esc(q.why)}</p>${questionReference(q,t)}</div><div class="actions">${btn('یادم بود','review-rate',q.id+'|ok','primary')}${btn('دوباره مرور کنم','review-rate',q.id+'|again')}${link('برگشت به درس',lessonLink(t),'quiet')}</div>`
       :'<div class="actions">'+btn('نمایش پاسخ','review-reveal','','primary')+btn('رد کردن فعلاً','review-skip',q.id,'quiet')+'</div>'}
   </article>`;
 }
@@ -364,7 +371,7 @@ function resultView() {
   const result = score(exam);
   const rows = subjects.map(s=>({s,r:score(exam,exam.ids.filter(id=>questionIndex.get(id).subject===s.id))})).filter(row=>row.r.total);
   const row = ({s,r})=>'<tr><th scope="row"><a href="#map/subject/'+s.id+'">'+esc(s.name)+'</a></th><td>'+n(r.correct)+'</td><td>'+n(r.wrong)+'</td><td>'+n(r.blank)+'</td><td>'+n(r.grade)+'٪</td></tr>';
-  const breakdown = q=>`<details class="fold"><summary>${esc(q.q)}${q.grid ? ' · ' + n(q.grid.point[0]+1) + '/' + n(q.grid.point[1]+1) : ''}</summary>${questionGrid(q)}<p>پاسخ تو: ${esc(exam.answers[q.id]||'بی‌پاسخ')}</p><p><strong>پاسخ درست: ${esc(q.answer)}</strong></p><p>${esc(q.why)}</p>${link('درس مربوط','lesson/'+q.topic,'subtle compact')}</details>`;
+  const breakdown = q=>`<details class="fold"><summary>${esc(q.q)}${q.grid ? ' · ' + n(q.grid.point[0]+1) + '/' + n(q.grid.point[1]+1) : ''}</summary>${questionGrid(q)}<p>پاسخ تو: ${esc(exam.answers[q.id]||'بی‌پاسخ')}</p><p><strong>پاسخ درست: ${esc(q.answer)}</strong></p><p>${esc(q.why)}</p>${questionReference(q,topicIndex.get(q.topic))}${link('درس مربوط','lesson/'+q.topic,'subtle compact')}</details>`;
   return pageHead('نتیجهٔ آزمون','نمرهٔ تمرینی با کسر یک‌سوم هر پاسخ غلط.')+
     `<section class="panel"><div class="scoreline"><strong>${n(result.grade)}٪</strong><span>${n(result.correct)} درست · ${n(result.wrong)} غلط · ${n(result.blank)} بی‌پاسخ</span></div>
       <div class="table-wrap"><table><thead><tr><th>درس</th><th>درست</th><th>غلط</th><th>خالی</th><th>نمره</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>

@@ -1,5 +1,5 @@
-import {subjects, topics} from './curriculum.js?v=studio2';
-import {plan} from './guide.js?v=studio2';
+import {subjects, topics} from './curriculum.js?v=studio3';
+import {plan} from './guide.js?v=studio3';
 
 export const subjectIndex = new Map(subjects.map(subject => [subject.id, subject]));
 export const topicIndex = new Map(topics.map(topic => [topic.id, topic]));

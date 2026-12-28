@@ -129,4 +129,4 @@ maps.push(
   ]}
 );
 
-export const release = 'study-20261228';
+export const release = 'study-20261228-practice';

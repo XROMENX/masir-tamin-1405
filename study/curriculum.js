@@ -1,4 +1,5 @@
-import {extendedTopics} from './extended.js?v=studio2';
+import {extendedTopics} from './extended.js?v=studio3';
+import {additionalQuestions} from './question-bank.js?v=studio3';
 
 export const subjects = [
   {
@@ -81,7 +82,7 @@ export const subjects = [
   }
 ];
 
-export const topics = [
+const coreTopics = [
 {
   "id": "records-life",
   "subject": "records",
@@ -4338,3 +4339,8 @@ export const topics = [
 },
   ...extendedTopics
 ];
+
+export const topics = coreTopics.map(topic => ({
+  ...topic,
+  questions: [...topic.questions, ...(additionalQuestions.get(topic.id) ?? [])],
+}));
