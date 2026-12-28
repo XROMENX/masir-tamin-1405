@@ -1,8 +1,8 @@
-import {subjects,topics} from './study/curriculum.js?v=studio1';
-import {sources,scopeNotes,plan,maps,release} from './study/guide.js?v=studio1';
-import {subjectIndex,topicIndex,bank,questionIndex,minutesTotal,storageKey,emptyState,isDate,migrate,loadState,dateInTehran,offsetDays,planDay,drillChoices,logRecall,reviewQueue,makeExam,score} from './study/model.js?v=studio1';
+import {subjects,topics} from './study/curriculum.js?v=studio2';
+import {sources,scopeNotes,plan,maps,release} from './study/guide.js?v=studio2';
+import {subjectIndex,topicIndex,bank,questionIndex,minutesTotal,storageKey,emptyState,isDate,migrate,loadState,dateInTehran,offsetDays,planDay,drillChoices,logRecall,reviewQueue,makeExam,score} from './study/model.js?v=studio2';
 
-import {branches,comparisons,visualCases} from './study/visuals.js?v=studio1';
+import {branches,comparisons,visualCases} from './study/visuals.js?v=studio2';
 
 const main = document.querySelector('main');
 const nav = document.querySelector('#nav');
@@ -160,6 +160,7 @@ function sourceCitation(t) {
   const [title,type,url] = sources[t.source];
   return `<div class="citation"><strong>${url?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(title)+'</a>':esc(title)}</strong>
     <span>${esc(t.locator)}</span><small>${esc(type)}</small>
+    ${t.source==='law'?'<a href="'+esc(sources.lawUpdates[2])+'" target="_blank" rel="noopener noreferrer">متن تلفیقی با اصلاحات</a>':''}
     ${t.id==='law-disputes'?'<a href="https://lawlex.ir/laws/bime-kikari" target="_blank" rel="noopener noreferrer">متن مستقل قانون بیمهٔ بیکاری</a>':''}
     ${t.id==='hit-exchange'?'<a href="https://www.dicomstandard.org/about" target="_blank" rel="noopener noreferrer">مرجع DICOM</a>':''}
     ${t.id==='hit-security'?'<a href="https://www.nist.gov/cyberframework" target="_blank" rel="noopener noreferrer">NIST CSF</a>':''}</div>`;
@@ -224,6 +225,28 @@ function commonLessonTitle(t) {
   }
 }
 
+function questionGrid(question) {
+  const grid = question.grid;
+  if (!grid) return '';
+  const [markedRow, markedColumn] = grid.point;
+  const cells = Array.from({length: grid.size}, (_, index) => index);
+  const position = 'ردیف ' + n(markedRow+1) + '، ستون ' + n(markedColumn+1);
+  const axis = grid.axis === 'vertical' ? ' · محور عمودی میان ستون‌های ۲ و ۳'
+    : grid.axis === 'horizontal' ? ' · خط تا میان ردیف‌های ۲ و ۳' : '';
+  return `<figure class="study-grid">
+    <table dir="ltr" aria-hidden="true">
+      <thead><tr><th></th>${cells.map(column=>'<th>'+n(column+1)+'</th>').join('')}</tr></thead>
+      <tbody>${cells.map(row=>`<tr><th>${n(row+1)}</th>
+        ${cells.map(column=>{
+          const classes = [];
+          if (grid.axis==='vertical' && column===1) classes.push('axis-column');
+          if (grid.axis==='horizontal' && row===1) classes.push('axis-row');
+          return `<td class="${classes.join(' ')}">${row===markedRow && column===markedColumn?'●':''}</td>`;
+        }).join('')}</tr>`).join('')}</tbody>
+    </table><figcaption>${position+axis}</figcaption>
+  </figure>`;
+}
+
 function drill(t,next) {
   const at = state.progress[t.id] || 0;
   if (at >= t.questions.length) return `<section class="panel finished">
@@ -239,7 +262,7 @@ function drill(t,next) {
   return `<section class="panel question">
     <div class="section-head"><span class="eyebrow">تمرین تألیفی · سؤال ${n(at+1)} از ${n(t.questions.length)}</span>${link('برگشت به توضیح',lessonLink(t),'quiet compact')}</div>
     ${showBar(at+1,t.questions.length,'قدم تمرین')}
-    <h2 tabindex="-1">${esc(q.q)}</h2>
+    <h2 tabindex="-1">${esc(q.q)}</h2>${questionGrid(q)}
     <div class="option-list">${options.map((option,i)=>{
       const cls = checked ? option===q.answer?' right':i===selected?' wrong':'' : '';
       return '<button class="choice'+cls+'" data-action="practice-choice" data-value="'+i+'"'+(checked?' disabled':'')+'><span class="choice-number">'+n(i+1)+'</span><span>'+esc(option)+'</span></button>';
@@ -306,7 +329,7 @@ function reviewView(mode) {
   }
   const t = topicIndex.get(q.topic);
   return heading+tabs+`<article class="panel question"><div class="section-head"><span class="eyebrow">${esc(t.title)}</span><span>${n(remaining.length)} کارت در این دور</span></div>
-    <h2 tabindex="-1">${esc(q.q)}</h2>
+    <h2 tabindex="-1">${esc(q.q)}</h2>${questionGrid(q)}
     ${reviewShown?`<div class="explanation"><h3>${esc(q.answer)}</h3><p>${esc(q.why)}</p></div><div class="actions">${btn('یادم بود','review-rate',q.id+'|ok','primary')}${btn('دوباره مرور کنم','review-rate',q.id+'|again')}${link('برگشت به درس',lessonLink(t),'quiet')}</div>`
       :'<div class="actions">'+btn('نمایش پاسخ','review-reveal','','primary')+btn('رد کردن فعلاً','review-skip',q.id,'quiet')+'</div>'}
   </article>`;
@@ -324,7 +347,7 @@ function examView() {
     <div class="exam-layout"><section class="panel question">
       <div class="section-head"><span class="eyebrow">${esc(subjectIndex.get(q.subject).name)}</span>${link('ذخیره و خروج','home','quiet compact')}</div>
       ${showBar(exam.index+1,exam.ids.length,'موقعیت سؤال')}
-      <h2 tabindex="-1">${esc(q.q)}</h2>
+      <h2 tabindex="-1">${esc(q.q)}</h2>${questionGrid(q)}
       <div class="option-list">${exam.choices[id].map((option,i)=>{
         const selected = exam.answers[id]===option;
         return '<button class="choice'+(selected?' selected':'')+'" data-action="exam-choice" data-value="'+i+'" aria-pressed="'+selected+'"><span class="choice-number">'+n(i+1)+'</span><span>'+esc(option)+'</span></button>';
@@ -341,7 +364,7 @@ function resultView() {
   const result = score(exam);
   const rows = subjects.map(s=>({s,r:score(exam,exam.ids.filter(id=>questionIndex.get(id).subject===s.id))})).filter(row=>row.r.total);
   const row = ({s,r})=>'<tr><th scope="row"><a href="#map/subject/'+s.id+'">'+esc(s.name)+'</a></th><td>'+n(r.correct)+'</td><td>'+n(r.wrong)+'</td><td>'+n(r.blank)+'</td><td>'+n(r.grade)+'٪</td></tr>';
-  const breakdown = q=>`<details class="fold"><summary>${esc(q.q)}</summary><p>پاسخ تو: ${esc(exam.answers[q.id]||'بی‌پاسخ')}</p><p><strong>پاسخ درست: ${esc(q.answer)}</strong></p><p>${esc(q.why)}</p>${link('درس مربوط','lesson/'+q.topic,'subtle compact')}</details>`;
+  const breakdown = q=>`<details class="fold"><summary>${esc(q.q)}${q.grid ? ' · ' + n(q.grid.point[0]+1) + '/' + n(q.grid.point[1]+1) : ''}</summary>${questionGrid(q)}<p>پاسخ تو: ${esc(exam.answers[q.id]||'بی‌پاسخ')}</p><p><strong>پاسخ درست: ${esc(q.answer)}</strong></p><p>${esc(q.why)}</p>${link('درس مربوط','lesson/'+q.topic,'subtle compact')}</details>`;
   return pageHead('نتیجهٔ آزمون','نمرهٔ تمرینی با کسر یک‌سوم هر پاسخ غلط.')+
     `<section class="panel"><div class="scoreline"><strong>${n(result.grade)}٪</strong><span>${n(result.correct)} درست · ${n(result.wrong)} غلط · ${n(result.blank)} بی‌پاسخ</span></div>
       <div class="table-wrap"><table><thead><tr><th>درس</th><th>درست</th><th>غلط</th><th>خالی</th><th>نمره</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>

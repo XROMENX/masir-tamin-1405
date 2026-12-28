@@ -211,3 +211,11 @@ dialog label { display:block; font-size: .9rem; color: var(--muted); }
 .spatial-demo span { left: 72%; top: 40%; font-size: 1rem; color: #a66025; }
 .spatial-1 span { left: 59%; top: 75%; }
 .spatial-2 span { left: 28%; }
+
+.study-grid { margin: 1rem 0; width: fit-content; max-width: 100%; }
+.study-grid table { width: auto; min-width: 0; border-collapse: collapse; }
+.study-grid th, .study-grid td { padding: .15rem; width: 2rem; height: 2rem; text-align: center; }
+.study-grid td { border: 1px solid currentColor; font-size: 1.15rem; }
+.study-grid .axis-column { border-right: 3px dashed currentColor; }
+.study-grid .axis-row { border-bottom: 3px dashed currentColor; }
+.study-grid figcaption { margin-top: .5rem; font-size: .9rem; }

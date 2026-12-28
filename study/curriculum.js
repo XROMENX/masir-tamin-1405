@@ -1,3 +1,5 @@
+import {extendedTopics} from './extended.js?v=studio2';
+
 export const subjects = [
   {
     "id": "records",
@@ -4333,5 +4335,6 @@ export const topics = [
       "why": "تابع SUMIF براساس معیار، مبالغ متناظر را جمع می‌زند."
     }
   ]
-}
+},
+  ...extendedTopics
 ];
